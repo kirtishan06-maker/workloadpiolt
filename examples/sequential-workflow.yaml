@@ -1,0 +1,37 @@
+# Sequential ETL pipeline: ingest -> transform -> publish
+apiVersion: workflows.workloadpilot.dev/v1alpha1
+kind: BatchWorkflow
+metadata:
+  name: daily-etl-sequential
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: workloadpilot
+    workflows.workloadpilot.dev/team: data-platform
+spec:
+  maxParallelStages: 1
+  failurePolicy: FailFast
+  timeoutSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  stages:
+    - name: ingest
+      image: python:3.12-slim
+      command: ["python", "-c"]
+      args: ["print('Ingesting raw records...')"]
+      env:
+        - name: SOURCE_BUCKET
+          value: "s3://raw-events-daily"
+    - name: transform
+      image: python:3.12-slim
+      dependsOn:
+        - ingest
+      command: ["python", "-c"]
+      args: ["print('Normalizing and enriching records...')"]
+      env:
+        - name: OUTPUT_FORMAT
+          value: "parquet"
+    - name: publish
+      image: python:3.12-slim
+      dependsOn:
+        - transform
+      command: ["python", "-c"]
+      args: ["print('Publishing curated dataset...')"]
