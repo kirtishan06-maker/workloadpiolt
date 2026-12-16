@@ -1,12 +1,12 @@
 # Fan-out / fan-in ML workflow:
 # download-dataset -> preprocess -> (train-model || feature-analysis) -> evaluate -> publish-report
-apiVersion: workloadpilot.io/v1alpha1
+apiVersion: workflows.workloadpilot.dev/v1alpha1
 kind: BatchWorkflow
 metadata:
   name: ml-training-dag
   namespace: default
   labels:
-    workloadpilot.io/domain: ml
+    workflows.workloadpilot.dev/domain: ml
 spec:
   maxParallelStages: 2
   failurePolicy: FailFast

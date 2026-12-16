@@ -44,6 +44,7 @@ def _minimal_workflow_dict() -> dict[str, Any]:
 def test_batch_workflow_construction_defaults_and_round_trip() -> None:
     wf = BatchWorkflow.model_validate(_minimal_workflow_dict())
 
+    assert wf.api_version == "workflows.workloadpilot.dev/v1alpha1"
     assert wf.api_version == API_GROUP_VERSION
     assert wf.kind == WORKFLOW_KIND
     assert wf.metadata.name == "sample-wf"

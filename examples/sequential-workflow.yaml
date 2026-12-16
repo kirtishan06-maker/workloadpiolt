@@ -1,12 +1,12 @@
 # Sequential ETL pipeline: ingest -> transform -> publish
-apiVersion: workloadpilot.io/v1alpha1
+apiVersion: workflows.workloadpilot.dev/v1alpha1
 kind: BatchWorkflow
 metadata:
   name: daily-etl-sequential
   namespace: default
   labels:
     app.kubernetes.io/part-of: workloadpilot
-    workloadpilot.io/team: data-platform
+    workflows.workloadpilot.dev/team: data-platform
 spec:
   maxParallelStages: 1
   failurePolicy: FailFast

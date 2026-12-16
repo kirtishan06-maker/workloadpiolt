@@ -2,7 +2,7 @@
 
 ## 1. What Is a `BatchWorkflow`?
 
-A `BatchWorkflow` is a namespaced Kubernetes Custom Resource (`workloadpilot.io/v1alpha1`) that declares a multi-stage containerized batch workflow. Users author the desired workflow stages, dependencies, resource requests/limits, timeouts, and retry policies declaratively in YAML.
+A `BatchWorkflow` is a namespaced Kubernetes Custom Resource (`workflows.workloadpilot.dev/v1alpha1`) that declares a multi-stage containerized batch workflow. Users author the desired workflow stages, dependencies, resource requests/limits, timeouts, and retry policies declaratively in YAML.
 
 M02 establishes the **authoritative contract** between:
 - YAML manifests submitted by users,
@@ -16,7 +16,7 @@ M02 establishes the **authoritative contract** between:
 Every `BatchWorkflow` manifest follows standard Kubernetes structure:
 
 ```yaml
-apiVersion: workloadpilot.io/v1alpha1
+apiVersion: workflows.workloadpilot.dev/v1alpha1
 kind: BatchWorkflow
 metadata:
   name: my-workflow

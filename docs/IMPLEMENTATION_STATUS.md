@@ -42,7 +42,7 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 |---|---|---|---|
 | **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created (`2c7648c`), pushed to `origin/milestone/m00-repository-audit` and `origin/main`. |
 | **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified (`19e188f` on `main`). |
-| **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workloadpilot.io/v1alpha1`) Pydantic v2 models, deterministic domain validation, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests implemented on `milestone/m02-crd-schema` (local cluster `kind`/`kubectl` CRD apply deferred—tools unavailable). |
+| **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, deterministic domain validation, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests implemented on `milestone/m02-crd-schema` (local cluster `kind`/`kubectl` CRD apply deferred—tools unavailable). |
 | **M3** | Domain Validation | **MISSING** | No domain models or validation logic exist. |
 | **M4** | DAG Engine | **MISSING** | No graph, topological sort, cycle detection, or ready-stage scheduler exists. |
 | **M5** | State Machine and Retry | **MISSING** | No workflow/stage state machines, backoff, retry, or deadline logic exists. |
@@ -125,7 +125,7 @@ Verified directly on the host machine during M0:
 - **Domain Enums (`src/workloadpilot/domain/enums.py`):** `WorkflowPhase`, `StagePhase`, `FailurePolicy`, `PullPolicy`.
 - **Deterministic Validation (`src/workloadpilot/domain/validation.py`):** DNS-1123 label validation (`validate_dns_label`), POSIX env var validation (`validate_env_var_name`), OCI/Docker image reference validation (`validate_image_reference`), Kubernetes CPU millicore & memory byte parsers (`parse_cpu_millicores`, `parse_memory_bytes`), request <= limit resource checks (`validate_resource_bounds`), finite retry multiplier checks (`validate_finite_multiplier`), and stage uniqueness / dependency reference checks (`validate_stage_references`).
 - **Typed Domain Models (`src/workloadpilot/domain/models.py`):** `BatchWorkflow`, `WorkflowMetadata`, `WorkflowSpec`, `WorkflowStage`, `WorkflowStatus`, `StageStatus`, `RetryPolicy`, `ResourceRequirements`, `ResourceQuantities`, and `EnvVar`, supporting both Python `snake_case` attributes and Kubernetes `camelCase` aliases (`populate_by_name=True`), plus `from_yaml` and `to_k8s_dict`.
-- **Kubernetes CRD (`config/crd/batchworkflows.yaml`):** `apiextensions.k8s.io/v1` CRD for `BatchWorkflow` (`workloadpilot.io/v1alpha1`, Namespaced, `status` subresource, printer columns, structural OpenAPI v3 schema).
+- **Kubernetes CRD (`config/crd/batchworkflows.yaml`):** `apiextensions.k8s.io/v1` CRD for `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`, Namespaced, `status` subresource, printer columns, structural OpenAPI v3 schema).
 - **Example Manifests (`examples/`):** `sequential-workflow.yaml`, `parallel-workflow.yaml`, `retry-resource-workflow.yaml`.
 - **Documentation:** Added `docs/M02-CRD-SCHEMA.md` and updated `README.md`.
 

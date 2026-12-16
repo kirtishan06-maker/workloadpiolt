@@ -1,11 +1,11 @@
 # Resilient batch workflow demonstrating retry policies, resource bounds, and independent branches
-apiVersion: workloadpilot.io/v1alpha1
+apiVersion: workflows.workloadpilot.dev/v1alpha1
 kind: BatchWorkflow
 metadata:
   name: resilient-analytics-batch
   namespace: batch-jobs
   annotations:
-    workloadpilot.io/owner: "analytics-eng"
+    workflows.workloadpilot.dev/owner: "analytics-eng"
 spec:
   maxParallelStages: 3
   failurePolicy: ContinueIndependent

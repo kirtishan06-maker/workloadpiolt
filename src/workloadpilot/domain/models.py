@@ -22,9 +22,11 @@ from workloadpilot.domain.validation import (
     validate_stage_references,
 )
 
-API_GROUP = "workloadpilot.io"
+API_GROUP = "workflows.workloadpilot.dev"
 API_VERSION = "v1alpha1"
-API_GROUP_VERSION: Literal["workloadpilot.io/v1alpha1"] = "workloadpilot.io/v1alpha1"
+API_GROUP_VERSION: Literal["workflows.workloadpilot.dev/v1alpha1"] = (
+    "workflows.workloadpilot.dev/v1alpha1"
+)
 WORKFLOW_KIND: Literal["BatchWorkflow"] = "BatchWorkflow"
 
 
@@ -289,7 +291,7 @@ class WorkflowStatus(_StrictDomainModel):
 class BatchWorkflow(_StrictDomainModel):
     """Top-level BatchWorkflow Custom Resource domain model."""
 
-    api_version: Literal["workloadpilot.io/v1alpha1"] = API_GROUP_VERSION
+    api_version: Literal["workflows.workloadpilot.dev/v1alpha1"] = API_GROUP_VERSION
     kind: Literal["BatchWorkflow"] = WORKFLOW_KIND
     metadata: WorkflowMetadata
     spec: WorkflowSpec

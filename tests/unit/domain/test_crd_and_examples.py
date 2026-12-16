@@ -45,10 +45,11 @@ def test_crd_metadata_names_and_subresources() -> None:
     crd = _load_crd()
     assert crd["apiVersion"] == "apiextensions.k8s.io/v1"
     assert crd["kind"] == "CustomResourceDefinition"
-    assert crd["metadata"]["name"] == f"batchworkflows.{API_GROUP}"
+    assert API_GROUP == "workflows.workloadpilot.dev"
+    assert crd["metadata"]["name"] == "batchworkflows.workflows.workloadpilot.dev"
 
     spec = crd["spec"]
-    assert spec["group"] == API_GROUP
+    assert spec["group"] == "workflows.workloadpilot.dev"
     assert spec["scope"] == "Namespaced"
     assert spec["names"]["kind"] == WORKFLOW_KIND
     assert spec["names"]["plural"] == "batchworkflows"
