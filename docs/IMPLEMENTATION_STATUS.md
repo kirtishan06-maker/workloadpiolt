@@ -1,10 +1,11 @@
 # WorkloadPilot — Implementation Status & Repository Audit
 
 **Audit Date:** 2026-12-16  
+**Last Updated:** 2026-12-17  
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M0 — Repository Audit
+**Current Milestone:** M1 — Python Foundation
 
 ---
 
@@ -39,8 +40,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 
 | Milestone | Name | Status | Notes |
 |---|---|---|---|
-| **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created, and committed on `milestone/m00-repository-audit`; awaiting user approval to push/merge and start M1. |
-| **M1** | Python Foundation | **MISSING** | No `pyproject.toml`, `src/workloadpilot/`, config, logging, Ruff, mypy, or pytest setup exists. |
+| **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created (`2c7648c`), pushed to `origin/milestone/m00-repository-audit` and `origin/main`. |
+| **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified on Python 3.14.0. |
 | **M2** | CRD and Schema | **MISSING** | No `BatchWorkflow` CRD, sample manifests, or kind CRD validation exist. |
 | **M3** | Domain Validation | **MISSING** | No domain models or validation logic exist. |
 | **M4** | DAG Engine | **MISSING** | No graph, topological sort, cycle detection, or ready-stage scheduler exists. |
@@ -86,7 +87,32 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. Because `main` currently has **0 commits**, creating the first milestone commit requires either:
-   - Committing M0 (`docs/IMPLEMENTATION_STATUS.md`) on `milestone/m00-repository-audit` and merging/fast-forwarding into `main` upon user approval, or
-   - Creating an initial commit on `main` when approved, then branching `milestone/m01-python-foundation`.
-2. **Next Milestone:** **M1 — Python Foundation** (pending user review and approval of this M0 audit).
+1. **M0 (`2c7648c`)** is pushed to both `origin/milestone/m00-repository-audit` and `origin/main`.
+2. **M1 — Python Foundation** is implemented on `milestone/m01-python-foundation`.
+3. **Next Milestone:** **M2 — CRD and Schema** (pending user approval to push/merge M1 and start M2).
+
+---
+
+## 6. Milestone Log — M1 (Python Foundation)
+
+### What Was Implemented
+- **Package & Dependency Management:** Added `pyproject.toml` (PEP 621 metadata, `setuptools` backend, Python `>=3.12`, runtime dependencies including `kopf`, `kubernetes`, `fastapi`, `pydantic`, `pydantic-settings`, `prometheus-client`, `pyyaml`, `uvicorn`, and dev dependencies including `pytest`, `pytest-asyncio`, `pytest-cov`, `httpx`, `ruff`, `mypy`, `types-PyYAML`). Generated pinned `requirements.lock`.
+- **Package Layout:** Created `src/workloadpilot/` with `py.typed` marker and subpackages (`domain`, `operator`, `kubernetes`, `api`, `observability`) plus `tests/{unit,integration,e2e}`.
+- **Typed Configuration:** Implemented immutable Pydantic v2 settings in `src/workloadpilot/operator/settings.py` (`OperatorSettings`) and `src/workloadpilot/config.py` (`WorkloadPilotSettings`, `ApiSettings`, `ObservabilitySettings`, `get_settings`, `clear_settings_cache`).
+- **Structured Logging:** Implemented `src/workloadpilot/observability/logging.py` with `JsonLogFormatter`, `ConsoleLogFormatter`, `contextvars`-backed `log_context`, `configure_logging`, `get_logger`, and recursive sensitive-field + inline Bearer token redaction.
+- **Quality & Testing Tooling:** Configured Ruff (`E,W,F,I,N,UP,B,SIM,RUF`), strict mypy (`strict = true`, `python_version = "3.12"`), and pytest with branch coverage.
+
+### Architectural Decisions
+- Kept configuration and logging completely independent of Kubernetes APIs or network calls so domain/operator modules stay unit-testable without a cluster.
+- Used Python stdlib `logging` + `contextvars` with explicit JSON/console formatters and key-based redaction rather than adding extra third-party logging dependencies.
+- Isolated project installation inside `.venv` (gitignored) and generated a portable `requirements.lock` excluding editable local paths (`pip freeze --exclude-editable`).
+
+### Tests & Checks Executed (M1)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **29 passed in 2.80s**, **97% total branch coverage** (0 warnings).
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **18 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found in 16 source files**.
+- `.\.venv\Scripts\python.exe -c "import workloadpilot, kopf, kubernetes, fastapi, pydantic, pydantic_settings, prometheus_client; print(workloadpilot.__version__)"` → **`0.1.0`** (verified clean editable install & Python 3.14.0 wheel imports).
+
+### Known Limitations
+- `docker`, `kind`, `kubectl`, `helm`, and `kustomize` remain absent on `PATH`; cluster validation starting in M2 will require installing `docker`, `kubectl`, and `kind`.
