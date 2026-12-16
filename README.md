@@ -6,26 +6,32 @@ A Python-first, Kubernetes-native batch workflow orchestration platform.
 
 ## Current Milestone Status
 
-- **M0 — Repository Audit:** Implemented (`main` @ `2c7648c`)
-- **M1 — Python Foundation:** Implemented on `milestone/m01-python-foundation`
-- **Next:** M2 — CRD and Schema
+- **M00 — Repository Audit:** Implemented (`main` @ `2c7648c`)
+- **M01 — Python Foundation:** Implemented (`main` @ `19e188f`)
+- **M02 — CRD & Schema:** Implemented on `milestone/m02-crd-schema`
+- **Next:** M03 — Domain Validation / DAG Engine
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for detailed milestone tracking and verification logs.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md) for details.
 
-## Package Architecture
+## Package & Repository Layout
 
 ```text
+config/crd/batchworkflows.yaml   # Kubernetes BatchWorkflow v1alpha1 CRD
+examples/                        # Reference BatchWorkflow YAML manifests
 src/workloadpilot/
 ├── __init__.py
-├── config.py                  # Pydantic v2 typed application settings
-├── py.typed                   # PEP 561 typed package marker
-├── domain/                    # Domain models, validation, DAG engine, state machine (M3–M5)
+├── config.py                    # Pydantic v2 typed application settings
+├── py.typed                     # PEP 561 typed package marker
+├── domain/
+│   ├── enums.py                 # WorkflowPhase, StagePhase, FailurePolicy, PullPolicy
+│   ├── models.py                # BatchWorkflow Pydantic v2 domain models
+│   └── validation.py            # Deterministic domain & resource validators
 ├── operator/
-│   └── settings.py            # Kopf operator settings
-├── kubernetes/                # Kubernetes adapters & Job builder (M6)
-├── api/                       # FastAPI backend (M10)
+│   └── settings.py              # Kopf operator settings
+├── kubernetes/                  # Kubernetes adapters & Job builder (M6)
+├── api/                         # FastAPI backend (M10)
 └── observability/
-    └── logging.py             # Structured JSON/console logging with secret redaction
+    └── logging.py               # Structured JSON/console logging with secret redaction
 ```
 
 ## Local Development Setup
@@ -50,6 +56,12 @@ pytest --cov=workloadpilot --cov-report=term-missing
 ruff check .
 ruff format --check .
 mypy src tests
+```
+
+## Validating a BatchWorkflow Manifest Locally
+
+```powershell
+python -c "from pathlib import Path; from workloadpilot.domain import BatchWorkflow; wf = BatchWorkflow.from_yaml(Path('examples/parallel-workflow.yaml').read_text()); print(wf.metadata.name, len(wf.spec.stages))"
 ```
 
 ## Configuration Environment Variables

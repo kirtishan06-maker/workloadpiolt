@@ -5,7 +5,7 @@
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M1 — Python Foundation
+**Current Milestone:** M02 — CRD and Schema
 
 ---
 
@@ -41,8 +41,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 | Milestone | Name | Status | Notes |
 |---|---|---|---|
 | **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created (`2c7648c`), pushed to `origin/milestone/m00-repository-audit` and `origin/main`. |
-| **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified on Python 3.14.0. |
-| **M2** | CRD and Schema | **MISSING** | No `BatchWorkflow` CRD, sample manifests, or kind CRD validation exist. |
+| **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified (`19e188f` on `main`). |
+| **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workloadpilot.io/v1alpha1`) Pydantic v2 models, deterministic domain validation, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests implemented on `milestone/m02-crd-schema` (local cluster `kind`/`kubectl` CRD apply deferred—tools unavailable). |
 | **M3** | Domain Validation | **MISSING** | No domain models or validation logic exist. |
 | **M4** | DAG Engine | **MISSING** | No graph, topological sort, cycle detection, or ready-stage scheduler exists. |
 | **M5** | State Machine and Retry | **MISSING** | No workflow/stage state machines, backoff, retry, or deadline logic exists. |
@@ -87,9 +87,9 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. **M0 (`2c7648c`)** is pushed to both `origin/milestone/m00-repository-audit` and `origin/main`.
-2. **M1 — Python Foundation** is implemented on `milestone/m01-python-foundation`.
-3. **Next Milestone:** **M2 — CRD and Schema** (pending user approval to push/merge M1 and start M2).
+1. **M0 (`2c7648c`)** and **M1 (`19e188f`)** are merged and pushed on `origin/main`.
+2. **M2 — CRD and Schema** is implemented on `milestone/m02-crd-schema` (awaiting user review/approval before pushing or merging).
+3. **Next Milestone:** **M3 — Domain Validation / DAG Engine** (pending approval).
 
 ---
 
@@ -116,3 +116,30 @@ Verified directly on the host machine during M0:
 
 ### Known Limitations
 - `docker`, `kind`, `kubectl`, `helm`, and `kustomize` remain absent on `PATH`; cluster validation starting in M2 will require installing `docker`, `kubectl`, and `kind`.
+
+---
+
+## 7. Milestone Log — M02 (CRD & Schema)
+
+### What Was Implemented
+- **Domain Enums (`src/workloadpilot/domain/enums.py`):** `WorkflowPhase`, `StagePhase`, `FailurePolicy`, `PullPolicy`.
+- **Deterministic Validation (`src/workloadpilot/domain/validation.py`):** DNS-1123 label validation (`validate_dns_label`), POSIX env var validation (`validate_env_var_name`), OCI/Docker image reference validation (`validate_image_reference`), Kubernetes CPU millicore & memory byte parsers (`parse_cpu_millicores`, `parse_memory_bytes`), request <= limit resource checks (`validate_resource_bounds`), finite retry multiplier checks (`validate_finite_multiplier`), and stage uniqueness / dependency reference checks (`validate_stage_references`).
+- **Typed Domain Models (`src/workloadpilot/domain/models.py`):** `BatchWorkflow`, `WorkflowMetadata`, `WorkflowSpec`, `WorkflowStage`, `WorkflowStatus`, `StageStatus`, `RetryPolicy`, `ResourceRequirements`, `ResourceQuantities`, and `EnvVar`, supporting both Python `snake_case` attributes and Kubernetes `camelCase` aliases (`populate_by_name=True`), plus `from_yaml` and `to_k8s_dict`.
+- **Kubernetes CRD (`config/crd/batchworkflows.yaml`):** `apiextensions.k8s.io/v1` CRD for `BatchWorkflow` (`workloadpilot.io/v1alpha1`, Namespaced, `status` subresource, printer columns, structural OpenAPI v3 schema).
+- **Example Manifests (`examples/`):** `sequential-workflow.yaml`, `parallel-workflow.yaml`, `retry-resource-workflow.yaml`.
+- **Documentation:** Added `docs/M02-CRD-SCHEMA.md` and updated `README.md`.
+
+### Architectural Decisions
+- Kept domain models and validation completely independent of Kubernetes Python client models and Kopf handlers.
+- Enforced strict schema validation on `spec` and sub-models (`extra="forbid"`) while allowing server-managed `ObjectMeta` fields in `WorkflowMetadata` (`extra="ignore"`).
+- Followed Kubernetes `apiextensions.k8s.io/v1` structural schema rules in `config/crd/batchworkflows.yaml` (avoiding combining `properties` and `additionalProperties` on the same node, while using `additionalProperties` for the `status.stages` map).
+- Deferred DAG cycle detection, topological sorting, and ready-stage scheduling to M03/M04.
+
+### Tests & Checks Executed (M02)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **113 passed in 10.57s**, **97% total branch coverage** (`enums.py` 100%, `models.py` 97%, `validation.py` 96%).
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **27 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found in 24 source files**.
+
+### Known Limitations
+- Live cluster CRD validation (`kubectl apply --dry-run=server` / `kind`) was **not performed** because `docker`, `kubectl`, and `kind` are unavailable on `PATH`. All YAML, structural OpenAPI schema invariants, and example manifests were validated locally through Python tests.
