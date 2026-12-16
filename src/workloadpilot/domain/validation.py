@@ -1,0 +1,247 @@
+"""Deterministic domain validation helpers for BatchWorkflow definitions."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from decimal import Decimal, InvalidOperation
+from typing import Protocol
+
+# Kubernetes DNS-1123 label: lowercase alphanumeric and '-', 1..63 chars.
+DNS_LABEL_MAX_LENGTH = 63
+DNS_LABEL_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+
+# Standard POSIX / Kubernetes environment variable identifier.
+ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Conservative OCI/Docker image reference pattern:
+# [registry[:port]/][namespace/]repo[:tag][@sha256:digest]
+IMAGE_REF_PATTERN = re.compile(
+    r"^(?:[a-zA-Z0-9.-]+(?::[0-9]+)?/)?"
+    r"[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
+    r"(?::[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127})?"
+    r"(?:@sha256:[a-fA-F0-9]{64})?$"
+)
+
+_CPU_MILLICORE_PATTERN = re.compile(r"^(\d+)m$")
+_CPU_DECIMAL_PATTERN = re.compile(r"^(?:\d+(?:\.\d+)?|\.\d+)$")
+_MEMORY_PATTERN = re.compile(r"^(\d+(?:\.\d+)?)(Ki|Mi|Gi|Ti|Pi|Ei|K|M|G|T|P|E)?$")
+
+_MEMORY_MULTIPLIERS: dict[str, int] = {
+    "": 1,
+    "K": 1000,
+    "M": 1000**2,
+    "G": 1000**3,
+    "T": 1000**4,
+    "P": 1000**5,
+    "E": 1000**6,
+    "Ki": 1024,
+    "Mi": 1024**2,
+    "Gi": 1024**3,
+    "Ti": 1024**4,
+    "Pi": 1024**5,
+    "Ei": 1024**6,
+}
+
+
+class DomainValidationError(ValueError):
+    """Raised when a workflow specification violates domain invariants."""
+
+
+class StageLike(Protocol):
+    """Minimal structural protocol for stage dependency reference validation."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def depends_on(self) -> Sequence[str]: ...
+
+
+def validate_dns_label(value: str, field_name: str = "name") -> str:
+    """Validate and normalize a Kubernetes DNS-1123 label identifier."""
+    if not isinstance(value, str):
+        raise DomainValidationError(f"{field_name} must be a string")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError(f"{field_name} must not be empty")
+    if len(stripped) > DNS_LABEL_MAX_LENGTH:
+        raise DomainValidationError(
+            f"{field_name} '{stripped}' exceeds {DNS_LABEL_MAX_LENGTH} characters"
+        )
+    if not DNS_LABEL_PATTERN.match(stripped):
+        raise DomainValidationError(
+            f"{field_name} '{stripped}' must match DNS-1123 label format "
+            "(lowercase alphanumeric and '-', starting/ending with alphanumeric)"
+        )
+    return stripped
+
+
+def validate_env_var_name(value: str) -> str:
+    """Validate a POSIX/Kubernetes environment variable name."""
+    if not isinstance(value, str):
+        raise DomainValidationError("environment variable name must be a string")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError("environment variable name must not be empty")
+    if not ENV_VAR_NAME_PATTERN.match(stripped):
+        raise DomainValidationError(
+            f"environment variable name '{stripped}' must match ^[A-Za-z_][A-Za-z0-9_]*$"
+        )
+    return stripped
+
+
+def validate_image_reference(value: str) -> str:
+    """Validate a container image reference string."""
+    if not isinstance(value, str):
+        raise DomainValidationError("container image must be a string")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError("container image must not be empty")
+    if any(ch.isspace() for ch in stripped):
+        raise DomainValidationError(f"container image '{stripped}' must not contain whitespace")
+    if not IMAGE_REF_PATTERN.match(stripped):
+        raise DomainValidationError(
+            f"container image '{stripped}' is not a valid OCI/Docker image reference"
+        )
+    return stripped
+
+
+def parse_cpu_millicores(value: str) -> int:
+    """Parse a Kubernetes CPU quantity (e.g. '250m', '0.5', '2') into integer millicores."""
+    if not isinstance(value, str):
+        raise DomainValidationError("cpu quantity must be a string")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError("cpu quantity must not be empty")
+
+    milli_match = _CPU_MILLICORE_PATTERN.match(stripped)
+    if milli_match:
+        millicores = int(milli_match.group(1))
+        if millicores <= 0:
+            raise DomainValidationError(f"cpu quantity '{stripped}' must be greater than 0")
+        return millicores
+
+    if _CPU_DECIMAL_PATTERN.match(stripped):
+        try:
+            cores = Decimal(stripped)
+        except InvalidOperation as exc:
+            raise DomainValidationError(f"invalid cpu quantity '{stripped}'") from exc
+        if cores <= 0:
+            raise DomainValidationError(f"cpu quantity '{stripped}' must be greater than 0")
+        millicores_decimal = cores * Decimal(1000)
+        if millicores_decimal != millicores_decimal.to_integral_value():
+            raise DomainValidationError(
+                f"cpu quantity '{stripped}' has precision finer than 1m (1 millicore)"
+            )
+        return int(millicores_decimal)
+
+    raise DomainValidationError(f"invalid cpu quantity '{stripped}'")
+
+
+def parse_memory_bytes(value: str) -> int:
+    """Parse a Kubernetes memory quantity (e.g. '128Mi', '1Gi', '512M') into bytes."""
+    if not isinstance(value, str):
+        raise DomainValidationError("memory quantity must be a string")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError("memory quantity must not be empty")
+
+    match = _MEMORY_PATTERN.match(stripped)
+    if not match:
+        raise DomainValidationError(f"invalid memory quantity '{stripped}'")
+
+    number_str, unit = match.group(1), match.group(2) or ""
+    try:
+        magnitude = Decimal(number_str)
+    except InvalidOperation as exc:
+        raise DomainValidationError(f"invalid memory quantity '{stripped}'") from exc
+
+    if magnitude <= 0:
+        raise DomainValidationError(f"memory quantity '{stripped}' must be greater than 0")
+
+    total_bytes = int(magnitude * Decimal(_MEMORY_MULTIPLIERS[unit]))
+    if total_bytes <= 0:
+        raise DomainValidationError(f"memory quantity '{stripped}' must be greater than 0 bytes")
+    return total_bytes
+
+
+def validate_resource_bounds(
+    *,
+    requests_cpu: str | None,
+    requests_memory: str | None,
+    limits_cpu: str | None,
+    limits_memory: str | None,
+) -> None:
+    """Verify individual resource syntax and ensure requests do not exceed limits."""
+    req_cpu_m = parse_cpu_millicores(requests_cpu) if requests_cpu is not None else None
+    lim_cpu_m = parse_cpu_millicores(limits_cpu) if limits_cpu is not None else None
+    if req_cpu_m is not None and lim_cpu_m is not None and req_cpu_m > lim_cpu_m:
+        raise DomainValidationError(
+            f"cpu request ({requests_cpu}) must not exceed cpu limit ({limits_cpu})"
+        )
+
+    req_mem_b = parse_memory_bytes(requests_memory) if requests_memory is not None else None
+    lim_mem_b = parse_memory_bytes(limits_memory) if limits_memory is not None else None
+    if req_mem_b is not None and lim_mem_b is not None and req_mem_b > lim_mem_b:
+        raise DomainValidationError(
+            f"memory request ({requests_memory}) must not exceed memory limit ({limits_memory})"
+        )
+
+
+def validate_finite_multiplier(value: float) -> float:
+    """Ensure backoff multiplier is finite and within valid bounds."""
+    if not math.isfinite(value):
+        raise DomainValidationError("backoff_multiplier must be a finite number")
+    if value < 1.0 or value > 10.0:
+        raise DomainValidationError("backoff_multiplier must be between 1.0 and 10.0")
+    return value
+
+
+def validate_stage_references(stages: Sequence[StageLike]) -> None:
+    """Validate stage uniqueness and stage dependency references (without DAG cycle checks)."""
+    if not stages:
+        raise DomainValidationError("workflow must define at least one stage")
+
+    stage_names: list[str] = []
+    seen_names: set[str] = set()
+    for stage in stages:
+        if stage.name in seen_names:
+            raise DomainValidationError(f"duplicate stage name '{stage.name}'")
+        seen_names.add(stage.name)
+        stage_names.append(stage.name)
+
+    known_names = set(stage_names)
+    for stage in stages:
+        seen_deps: set[str] = set()
+        for dep in stage.depends_on:
+            if dep == stage.name:
+                raise DomainValidationError(f"stage '{stage.name}' must not depend on itself")
+            if dep in seen_deps:
+                raise DomainValidationError(
+                    f"stage '{stage.name}' declares duplicate dependency '{dep}'"
+                )
+            seen_deps.add(dep)
+            if dep not in known_names:
+                raise DomainValidationError(
+                    f"stage '{stage.name}' depends on unknown stage '{dep}'"
+                )
+
+
+__all__ = [
+    "DNS_LABEL_MAX_LENGTH",
+    "DNS_LABEL_PATTERN",
+    "ENV_VAR_NAME_PATTERN",
+    "IMAGE_REF_PATTERN",
+    "DomainValidationError",
+    "StageLike",
+    "parse_cpu_millicores",
+    "parse_memory_bytes",
+    "validate_dns_label",
+    "validate_env_var_name",
+    "validate_finite_multiplier",
+    "validate_image_reference",
+    "validate_resource_bounds",
+    "validate_stage_references",
+]
