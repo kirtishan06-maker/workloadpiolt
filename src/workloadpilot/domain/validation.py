@@ -6,7 +6,11 @@ import math
 import re
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
-from typing import Protocol
+from enum import StrEnum
+from typing import Any, Protocol
+
+import yaml
+from pydantic import BaseModel, ConfigDict
 
 # Kubernetes DNS-1123 label: lowercase alphanumeric and '-', 1..63 chars.
 DNS_LABEL_MAX_LENGTH = 63
@@ -47,6 +51,136 @@ _MEMORY_MULTIPLIERS: dict[str, int] = {
 
 class DomainValidationError(ValueError):
     """Raised when a workflow specification violates domain invariants."""
+
+    def __init__(self, message: str, *, code: str = "DOMAIN_VALIDATION_ERROR") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class ValidationSeverity(StrEnum):
+    """Severity level for structured domain validation findings."""
+
+    ERROR = "error"
+    WARNING = "warning"
+
+
+class ValidationIssue(BaseModel):
+    """Single structured validation error or warning with stable code and path."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    severity: ValidationSeverity
+    field_path: str
+    message: str
+
+
+class ValidationResult(BaseModel):
+    """Aggregated outcome of domain validation across a workflow."""
+
+    model_config = ConfigDict(frozen=True)
+
+    valid: bool
+    issues: tuple[ValidationIssue, ...] = ()
+
+    @property
+    def errors(self) -> list[ValidationIssue]:
+        """Return all error-severity issues."""
+        return [issue for issue in self.issues if issue.severity == ValidationSeverity.ERROR]
+
+    @property
+    def warnings(self) -> list[ValidationIssue]:
+        """Return all warning-severity issues."""
+        return [issue for issue in self.issues if issue.severity == ValidationSeverity.WARNING]
+
+    @classmethod
+    def from_issues(cls, issues: Sequence[ValidationIssue]) -> ValidationResult:
+        """Build a ValidationResult where valid is True iff zero errors exist."""
+        issue_tuple = tuple(issues)
+        has_errors = any(i.severity == ValidationSeverity.ERROR for i in issue_tuple)
+        return cls(valid=not has_errors, issues=issue_tuple)
+
+
+class WorkflowValidationError(DomainValidationError):
+    """Raised when structured validation fails and an exception is requested."""
+
+    def __init__(self, result: ValidationResult) -> None:
+        summary = "; ".join(
+            f"[{issue.code}] {issue.field_path}: {issue.message}" for issue in result.errors
+        )
+        super().__init__(summary or "Workflow validation failed", code="WORKFLOW_VALIDATION_ERROR")
+        self.result = result
+
+
+class _DuplicateYamlKeyError(yaml.constructor.ConstructorError):
+    """Internal YAML error raised when duplicate keys appear in a YAML mapping."""
+
+
+class _DuplicateKeySafeLoader(yaml.SafeLoader):
+    """SafeLoader subclass that rejects duplicate keys at every nesting depth."""
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        mapping: dict[Any, Any] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                is_duplicate = key in mapping
+            except TypeError as exc:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found unhashable key {key!r}",
+                    key_node.start_mark,
+                ) from exc
+            if is_duplicate:
+                raise _DuplicateYamlKeyError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            mapping[key] = self.construct_object(value_node, deep=deep)
+        return mapping
+
+
+def parse_workflow_yaml_dict(raw_yaml: str) -> dict[str, Any]:
+    """Safely parse a single-document YAML mapping while rejecting duplicate keys."""
+    if not isinstance(raw_yaml, str):
+        raise DomainValidationError(
+            "BatchWorkflow YAML input must be a string",
+            code="YAML_INVALID_TYPE",
+        )
+    if not raw_yaml.strip():
+        raise DomainValidationError("BatchWorkflow YAML input must not be empty", code="YAML_EMPTY")
+
+    try:
+        documents = list(yaml.load_all(raw_yaml, Loader=_DuplicateKeySafeLoader))
+    except _DuplicateYamlKeyError as exc:
+        raise DomainValidationError(
+            f"BatchWorkflow YAML contains a duplicate key: {exc.problem}",
+            code="YAML_DUPLICATE_KEY",
+        ) from exc
+    except yaml.YAMLError as exc:
+        raise DomainValidationError(
+            f"Malformed BatchWorkflow YAML: {exc}",
+            code="YAML_SYNTAX_ERROR",
+        ) from exc
+
+    if not documents or (len(documents) == 1 and documents[0] is None):
+        raise DomainValidationError("BatchWorkflow YAML document is empty", code="YAML_EMPTY")
+    if len(documents) > 1:
+        raise DomainValidationError(
+            "BatchWorkflow YAML must contain a single document (multi-document rejected)",
+            code="YAML_MULTI_DOCUMENT",
+        )
+
+    root = documents[0]
+    if not isinstance(root, dict):
+        raise DomainValidationError(
+            "BatchWorkflow YAML root must be a mapping",
+            code="YAML_ROOT_NOT_MAPPING",
+        )
+    return root
 
 
 class StageLike(Protocol):
@@ -236,8 +370,13 @@ __all__ = [
     "IMAGE_REF_PATTERN",
     "DomainValidationError",
     "StageLike",
+    "ValidationIssue",
+    "ValidationResult",
+    "ValidationSeverity",
+    "WorkflowValidationError",
     "parse_cpu_millicores",
     "parse_memory_bytes",
+    "parse_workflow_yaml_dict",
     "validate_dns_label",
     "validate_env_var_name",
     "validate_finite_multiplier",
