@@ -1,0 +1,62 @@
+# WorkloadPilot
+
+A Python-first, Kubernetes-native batch workflow orchestration platform.
+
+> **Define once. Execute reliably. Understand every scheduling and recovery decision.**
+
+## Current Milestone Status
+
+- **M0 — Repository Audit:** Implemented (`main` @ `2c7648c`)
+- **M1 — Python Foundation:** Implemented on `milestone/m01-python-foundation`
+- **Next:** M2 — CRD and Schema
+
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for detailed milestone tracking and verification logs.
+
+## Package Architecture
+
+```text
+src/workloadpilot/
+├── __init__.py
+├── config.py                  # Pydantic v2 typed application settings
+├── py.typed                   # PEP 561 typed package marker
+├── domain/                    # Domain models, validation, DAG engine, state machine (M3–M5)
+├── operator/
+│   └── settings.py            # Kopf operator settings
+├── kubernetes/                # Kubernetes adapters & Job builder (M6)
+├── api/                       # FastAPI backend (M10)
+└── observability/
+    └── logging.py             # Structured JSON/console logging with secret redaction
+```
+
+## Local Development Setup
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+To reproduce exact pinned dependency versions from the lockfile:
+
+```powershell
+pip install -r requirements.lock
+pip install -e . --no-deps
+```
+
+## Verification Commands
+
+```powershell
+pytest --cov=workloadpilot --cov-report=term-missing
+ruff check .
+ruff format --check .
+mypy src tests
+```
+
+## Configuration Environment Variables
+
+Settings use `pydantic-settings` with the following prefixes:
+
+- `WORKLOADPILOT_`: `ENVIRONMENT`, `IN_CLUSTER`, `KUBECONFIG_PATH` (nested overrides supported via `__`, e.g. `WORKLOADPILOT_OPERATOR__RECONCILE_INTERVAL_SECONDS`)
+- `WORKLOADPILOT_OPERATOR_`: `NAMESPACE`, `MAX_CONCURRENT_WORKFLOWS`, `MAX_CONCURRENT_STAGES_PER_WORKFLOW`, `RECONCILE_INTERVAL_SECONDS`, `JOB_TTL_SECONDS_AFTER_FINISHED`, `LEADER_ELECTION_ENABLED`
+- `WORKLOADPILOT_API_`: `HOST`, `PORT`, `CORS_ORIGINS`, `PAGE_SIZE_DEFAULT`, `PAGE_SIZE_MAX`
+- `WORKLOADPILOT_OBS_`: `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `LOG_FORMAT` (`json`, `console`), `METRICS_ENABLED`, `METRICS_PORT`
