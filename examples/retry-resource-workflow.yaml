@@ -1,0 +1,65 @@
+# Resilient batch workflow demonstrating retry policies, resource bounds, and independent branches
+apiVersion: workloadpilot.io/v1alpha1
+kind: BatchWorkflow
+metadata:
+  name: resilient-analytics-batch
+  namespace: batch-jobs
+  annotations:
+    workloadpilot.io/owner: "analytics-eng"
+spec:
+  maxParallelStages: 3
+  failurePolicy: ContinueIndependent
+  suspend: false
+  timeoutSeconds: 3600
+  ttlSecondsAfterFinished: 7200
+  defaultRetryPolicy:
+    maxRetries: 2
+    backoffSeconds: 10
+    maxBackoffSeconds: 120
+    backoffMultiplier: 2.0
+    jitter: true
+  stages:
+    - name: fetch-orders
+      image: ghcr.io/example/order-fetcher:v1.4.0
+      imagePullPolicy: IfNotPresent
+      workingDir: /workspace
+      timeoutSeconds: 600
+      env:
+        - name: BATCH_REGION
+          value: "us-east-1"
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
+    - name: fetch-inventory
+      image: ghcr.io/example/inventory-fetcher:v1.2.1
+      timeoutSeconds: 600
+      retryPolicy:
+        maxRetries: 4
+        backoffSeconds: 5
+        maxBackoffSeconds: 60
+        backoffMultiplier: 1.5
+        jitter: false
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
+    - name: reconcile-snapshot
+      image: ghcr.io/example/reconciler:v2.0.0
+      dependsOn:
+        - fetch-orders
+        - fetch-inventory
+      timeoutSeconds: 900
+      resources:
+        requests:
+          cpu: "1"
+          memory: "1Gi"
+        limits:
+          cpu: "2"
+          memory: "2Gi"

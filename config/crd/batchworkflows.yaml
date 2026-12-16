@@ -1,0 +1,289 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: batchworkflows.workloadpilot.io
+spec:
+  group: workloadpilot.io
+  names:
+    kind: BatchWorkflow
+    listKind: BatchWorkflowList
+    plural: batchworkflows
+    singular: batchworkflow
+    shortNames:
+      - bwf
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Active
+          type: integer
+          jsonPath: .status.activeStages
+        - name: Succeeded
+          type: integer
+          jsonPath: .status.succeededStages
+        - name: Failed
+          type: integer
+          jsonPath: .status.failedStages
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: BatchWorkflow defines a multi-stage containerized DAG workflow executed as Kubernetes Jobs.
+          required:
+            - spec
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              description: Desired specification of the batch workflow and its stages.
+              required:
+                - stages
+              properties:
+                maxParallelStages:
+                  type: integer
+                  minimum: 1
+                  maximum: 100
+                  default: 4
+                  description: Maximum number of stages allowed to run concurrently for this workflow.
+                failurePolicy:
+                  type: string
+                  enum:
+                    - FailFast
+                    - ContinueIndependent
+                  default: FailFast
+                  description: Behavior when a stage reaches a permanent failure.
+                suspend:
+                  type: boolean
+                  default: false
+                  description: When true, prevents scheduling new stages until resumed.
+                timeoutSeconds:
+                  type: integer
+                  minimum: 1
+                  maximum: 2592000
+                  description: Overall wall-clock deadline for the workflow in seconds.
+                ttlSecondsAfterFinished:
+                  type: integer
+                  minimum: 0
+                  default: 3600
+                  description: Time-to-live for finished stage Jobs in seconds.
+                defaultRetryPolicy:
+                  type: object
+                  description: Default retry policy inherited by stages that do not define one.
+                  properties:
+                    maxRetries:
+                      type: integer
+                      minimum: 0
+                      maximum: 20
+                      default: 0
+                    backoffSeconds:
+                      type: integer
+                      minimum: 1
+                      maximum: 3600
+                      default: 10
+                    maxBackoffSeconds:
+                      type: integer
+                      minimum: 1
+                      maximum: 86400
+                      default: 300
+                    backoffMultiplier:
+                      type: number
+                      minimum: 1.0
+                      maximum: 10.0
+                      default: 2.0
+                    jitter:
+                      type: boolean
+                      default: true
+                stages:
+                  type: array
+                  minItems: 1
+                  description: Ordered or DAG-linked list of containerized workflow stages.
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - image
+                    properties:
+                      name:
+                        type: string
+                        minLength: 1
+                        maxLength: 63
+                        pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                        description: Unique stage identifier formatted as a Kubernetes DNS-1123 label.
+                      image:
+                        type: string
+                        minLength: 1
+                        description: Container image reference for the stage Job.
+                      imagePullPolicy:
+                        type: string
+                        enum:
+                          - IfNotPresent
+                          - Always
+                          - Never
+                        default: IfNotPresent
+                      command:
+                        type: array
+                        items:
+                          type: string
+                      args:
+                        type: array
+                        items:
+                          type: string
+                      env:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - name
+                          properties:
+                            name:
+                              type: string
+                              minLength: 1
+                              pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
+                            value:
+                              type: string
+                              default: ""
+                      dependsOn:
+                        type: array
+                        items:
+                          type: string
+                          minLength: 1
+                          maxLength: 63
+                          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+                        description: Names of upstream stages that must succeed before this stage runs.
+                      resources:
+                        type: object
+                        properties:
+                          requests:
+                            type: object
+                            properties:
+                              cpu:
+                                type: string
+                                pattern: "^(\\d+m|\\d+(?:\\.\\d+)?|\\.\\d+)$"
+                              memory:
+                                type: string
+                                pattern: "^\\d+(?:\\.\\d+)?(Ki|Mi|Gi|Ti|Pi|Ei|K|M|G|T|P|E)?$"
+                          limits:
+                            type: object
+                            properties:
+                              cpu:
+                                type: string
+                                pattern: "^(\\d+m|\\d+(?:\\.\\d+)?|\\.\\d+)$"
+                              memory:
+                                type: string
+                                pattern: "^\\d+(?:\\.\\d+)?(Ki|Mi|Gi|Ti|Pi|Ei|K|M|G|T|P|E)?$"
+                      retryPolicy:
+                        type: object
+                        properties:
+                          maxRetries:
+                            type: integer
+                            minimum: 0
+                            maximum: 20
+                            default: 0
+                          backoffSeconds:
+                            type: integer
+                            minimum: 1
+                            maximum: 3600
+                            default: 10
+                          maxBackoffSeconds:
+                            type: integer
+                            minimum: 1
+                            maximum: 86400
+                            default: 300
+                          backoffMultiplier:
+                            type: number
+                            minimum: 1.0
+                            maximum: 10.0
+                            default: 2.0
+                          jitter:
+                            type: boolean
+                            default: true
+                      timeoutSeconds:
+                        type: integer
+                        minimum: 1
+                        maximum: 604800
+                      workingDir:
+                        type: string
+                        minLength: 1
+            status:
+              type: object
+              description: Observed runtime state of the BatchWorkflow and each stage.
+              properties:
+                phase:
+                  type: string
+                  enum:
+                    - Pending
+                    - Running
+                    - Succeeded
+                    - Failed
+                    - Suspended
+                    - Cancelled
+                observedGeneration:
+                  type: integer
+                  minimum: 0
+                message:
+                  type: string
+                startedAt:
+                  type: string
+                  format: date-time
+                finishedAt:
+                  type: string
+                  format: date-time
+                activeStages:
+                  type: integer
+                  minimum: 0
+                succeededStages:
+                  type: integer
+                  minimum: 0
+                failedStages:
+                  type: integer
+                  minimum: 0
+                stages:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required:
+                      - phase
+                    properties:
+                      phase:
+                        type: string
+                        enum:
+                          - Pending
+                          - Ready
+                          - Running
+                          - Retrying
+                          - WaitingApproval
+                          - Succeeded
+                          - Failed
+                          - Skipped
+                      attempts:
+                        type: integer
+                        minimum: 0
+                      currentJobName:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      startedAt:
+                        type: string
+                        format: date-time
+                      finishedAt:
+                        type: string
+                        format: date-time
+                      lastExitCode:
+                        type: integer
+                        minimum: 0

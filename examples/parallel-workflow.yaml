@@ -1,0 +1,63 @@
+# Fan-out / fan-in ML workflow:
+# download-dataset -> preprocess -> (train-model || feature-analysis) -> evaluate -> publish-report
+apiVersion: workloadpilot.io/v1alpha1
+kind: BatchWorkflow
+metadata:
+  name: ml-training-dag
+  namespace: default
+  labels:
+    workloadpilot.io/domain: ml
+spec:
+  maxParallelStages: 2
+  failurePolicy: FailFast
+  timeoutSeconds: 7200
+  stages:
+    - name: download-dataset
+      image: python:3.12-slim
+      command: ["python", "-c"]
+      args: ["print('Downloading training dataset')"]
+    - name: preprocess
+      image: python:3.12-slim
+      dependsOn:
+        - download-dataset
+      command: ["python", "-c"]
+      args: ["print('Cleaning and splitting dataset')"]
+    - name: train-model
+      image: python:3.12-slim
+      dependsOn:
+        - preprocess
+      command: ["python", "-c"]
+      args: ["print('Training model candidate')"]
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+        limits:
+          cpu: "2"
+          memory: "2Gi"
+    - name: feature-analysis
+      image: python:3.12-slim
+      dependsOn:
+        - preprocess
+      command: ["python", "-c"]
+      args: ["print('Computing feature importance')"]
+      resources:
+        requests:
+          cpu: "250m"
+          memory: "256Mi"
+        limits:
+          cpu: "1"
+          memory: "1Gi"
+    - name: evaluate
+      image: python:3.12-slim
+      dependsOn:
+        - train-model
+        - feature-analysis
+      command: ["python", "-c"]
+      args: ["print('Evaluating metrics against baseline')"]
+    - name: publish-report
+      image: alpine:3.20
+      dependsOn:
+        - evaluate
+      command: ["sh", "-c"]
+      args: ["echo 'Report published'"]
