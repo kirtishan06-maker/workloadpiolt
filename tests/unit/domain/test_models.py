@@ -218,5 +218,34 @@ def test_status_timestamp_validation_and_yaml_errors() -> None:
     with pytest.raises(ValidationError, match="finished_at must be >= started_at"):
         StageStatus(started_at=now, finished_at=earlier)
 
+    with pytest.raises(ValidationError, match="attempt_started_at must be >= started_at"):
+        StageStatus(started_at=now, attempt_started_at=earlier)
+
+    with pytest.raises(ValidationError, match="attempt_finished_at must be >= attempt_started_at"):
+        StageStatus(started_at=earlier, attempt_started_at=now, attempt_finished_at=earlier)
+
+    with pytest.raises(ValidationError, match="finished_at must be >= attempt_finished_at"):
+        StageStatus(
+            started_at=earlier,
+            attempt_started_at=earlier,
+            attempt_finished_at=now,
+            finished_at=earlier,
+        )
+
+    retrying_status = StageStatus(
+        phase=StagePhase.RETRYING,
+        attempts=1,
+        started_at=earlier,
+        attempt_started_at=earlier,
+        attempt_finished_at=now,
+        next_retry_at=now + timedelta(seconds=30),
+    )
+    dumped = retrying_status.model_dump(by_alias=True, exclude_none=True, mode="json")
+    assert "attemptStartedAt" in dumped
+    assert "attemptFinishedAt" in dumped
+    assert "nextRetryAt" in dumped
+    assert "finishedAt" not in dumped
+    assert StageStatus.model_validate(dumped) == retrying_status
+
     with pytest.raises(ValueError, match="YAML root must be a mapping"):
         BatchWorkflow.from_yaml("- not-a-mapping\n")

@@ -93,6 +93,9 @@ def test_crd_structural_openapi_schema_rules_and_model_parity() -> None:
     assert set(status_props["phase"]["enum"]) == {p.value for p in WorkflowPhase}
     stage_status_props = status_props["stages"]["additionalProperties"]["properties"]
     assert set(stage_status_props["phase"]["enum"]) == {p.value for p in StagePhase}
+    assert {"attemptStartedAt", "attemptFinishedAt", "nextRetryAt"}.issubset(
+        stage_status_props.keys()
+    )
 
 
 @pytest.mark.unit
