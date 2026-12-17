@@ -9,10 +9,11 @@ A Python-first, Kubernetes-native batch workflow orchestration platform.
 - **M0 — Repository Audit:** Implemented (`main` @ `2c7648c`)
 - **M1 — Python Foundation:** Implemented (`main` @ `19e188f`)
 - **M2 — CRD & Schema:** Implemented (`main` @ `27021c5`)
-- **M3 — Domain Validation:** Implemented on `milestone/m03-domain-validation`
-- **Next:** M4 — DAG Engine
+- **M3 — Domain Validation:** Implemented (`main` @ `51307fc`)
+- **M4 — DAG Engine:** Implemented on `milestone/m04-dag-engine`
+- **Next:** M5 — State Machine and Retry
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), and [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md) for details.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), and [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md) for details.
 
 ## Package & Repository Layout
 
@@ -24,6 +25,7 @@ src/workloadpilot/
 ├── config.py                    # Pydantic v2 typed application settings
 ├── py.typed                     # PEP 561 typed package marker
 ├── domain/
+│   ├── dag.py                   # Pure-Python O(V+E) WorkflowDAG, Kahn sort, cycles, readiness
 │   ├── enums.py                 # WorkflowPhase, StagePhase, FailurePolicy, PullPolicy
 │   ├── models.py                # BatchWorkflow Pydantic v2 domain models
 │   ├── policies.py              # Explicit policy inheritance & bounded defaults
@@ -61,10 +63,10 @@ ruff format --check .
 mypy src tests
 ```
 
-## Validating a BatchWorkflow Manifest Locally
+## Validating a BatchWorkflow Manifest & Inspecting Its DAG Locally
 
 ```powershell
-python -c "from pathlib import Path; from workloadpilot.domain import validate_workflow_yaml; res = validate_workflow_yaml(Path('examples/parallel-workflow.yaml').read_text()); print('valid:', res.valid, 'errors:', len(res.errors), 'warnings:', len(res.warnings))"
+python -c "from pathlib import Path; from workloadpilot.domain import BatchWorkflow, WorkflowDAG, validate_workflow_yaml; raw = Path('examples/parallel-workflow.yaml').read_text(); res = validate_workflow_yaml(raw); dag = WorkflowDAG.from_workflow(BatchWorkflow.from_yaml(raw)); print('valid:', res.valid, 'levels:', dag.execution_levels)"
 ```
 
 ## Configuration Environment Variables
