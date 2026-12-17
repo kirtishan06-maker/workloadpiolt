@@ -519,13 +519,19 @@ def validate_finite_multiplier(value: float) -> float:
 def validate_stage_references(stages: Sequence[StageLike]) -> None:
     """Validate stage uniqueness and stage dependency references (without DAG cycle checks)."""
     if not stages:
-        raise DomainValidationError("workflow must define at least one stage")
+        raise DomainValidationError(
+            "workflow must define at least one stage",
+            code="DAG_EMPTY_WORKFLOW",
+        )
 
     stage_names: list[str] = []
     seen_names: set[str] = set()
     for stage in stages:
         if stage.name in seen_names:
-            raise DomainValidationError(f"duplicate stage name '{stage.name}'")
+            raise DomainValidationError(
+                f"duplicate stage name '{stage.name}'",
+                code="DAG_DUPLICATE_STAGE",
+            )
         seen_names.add(stage.name)
         stage_names.append(stage.name)
 
@@ -534,15 +540,20 @@ def validate_stage_references(stages: Sequence[StageLike]) -> None:
         seen_deps: set[str] = set()
         for dep in stage.depends_on:
             if dep == stage.name:
-                raise DomainValidationError(f"stage '{stage.name}' must not depend on itself")
+                raise DomainValidationError(
+                    f"stage '{stage.name}' must not depend on itself",
+                    code="DAG_SELF_DEPENDENCY",
+                )
             if dep in seen_deps:
                 raise DomainValidationError(
-                    f"stage '{stage.name}' declares duplicate dependency '{dep}'"
+                    f"stage '{stage.name}' declares duplicate dependency '{dep}'",
+                    code="DAG_DUPLICATE_DEPENDENCY",
                 )
             seen_deps.add(dep)
             if dep not in known_names:
                 raise DomainValidationError(
-                    f"stage '{stage.name}' depends on unknown stage '{dep}'"
+                    f"stage '{stage.name}' depends on unknown stage '{dep}'",
+                    code="DAG_UNKNOWN_DEPENDENCY",
                 )
 
 
