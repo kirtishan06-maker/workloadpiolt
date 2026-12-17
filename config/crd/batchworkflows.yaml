@@ -284,6 +284,15 @@ spec:
                       finishedAt:
                         type: string
                         format: date-time
+                      attemptStartedAt:
+                        type: string
+                        format: date-time
+                      attemptFinishedAt:
+                        type: string
+                        format: date-time
+                      nextRetryAt:
+                        type: string
+                        format: date-time
                       lastExitCode:
                         type: integer
                         minimum: 0

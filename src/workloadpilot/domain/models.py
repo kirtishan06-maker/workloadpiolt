@@ -242,6 +242,18 @@ class WorkflowMetadata(BaseModel):
         return validate_dns_label(value, field_name="metadata.namespace")
 
 
+def _validate_timestamp_order(
+    earlier: datetime | None,
+    later: datetime | None,
+    *,
+    earlier_name: str,
+    later_name: str,
+) -> None:
+    """Validate chronological ordering for two optional timestamps."""
+    if earlier is not None and later is not None and later < earlier:
+        raise DomainValidationError(f"stage status {later_name} must be >= {earlier_name}")
+
+
 class StageStatus(_StrictDomainModel):
     """Observed execution status for a single workflow stage."""
 
@@ -252,16 +264,43 @@ class StageStatus(_StrictDomainModel):
     message: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    attempt_started_at: datetime | None = None
+    attempt_finished_at: datetime | None = None
+    next_retry_at: datetime | None = None
     last_exit_code: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _validate_timestamps(self) -> StageStatus:
-        if (
-            self.started_at is not None
-            and self.finished_at is not None
-            and self.finished_at < self.started_at
-        ):
-            raise DomainValidationError("stage status finished_at must be >= started_at")
+        _validate_timestamp_order(
+            self.started_at,
+            self.finished_at,
+            earlier_name="started_at",
+            later_name="finished_at",
+        )
+        _validate_timestamp_order(
+            self.started_at,
+            self.attempt_started_at,
+            earlier_name="started_at",
+            later_name="attempt_started_at",
+        )
+        _validate_timestamp_order(
+            self.attempt_started_at,
+            self.attempt_finished_at,
+            earlier_name="attempt_started_at",
+            later_name="attempt_finished_at",
+        )
+        _validate_timestamp_order(
+            self.attempt_started_at,
+            self.finished_at,
+            earlier_name="attempt_started_at",
+            later_name="finished_at",
+        )
+        _validate_timestamp_order(
+            self.attempt_finished_at,
+            self.finished_at,
+            earlier_name="attempt_finished_at",
+            later_name="finished_at",
+        )
         return self
 
 

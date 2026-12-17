@@ -5,7 +5,7 @@
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M04 — DAG Engine
+**Current Milestone:** M05 — State Machine and Retry
 
 ---
 
@@ -44,8 +44,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 | **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified (`19e188f` on `main`). |
 | **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests (`27021c5` on `main`). |
 | **M3** | Domain Validation | **IMPLEMENTED** | Hardened duplicate-key-safe YAML ingestion, per-resource Kubernetes naming & attempt-suffixed Job name validation, Decimal resource normalization, explicit bounded policy inheritance (`policies.py`), and multi-issue structured validation (`validator.py`) (`51307fc` on `main`). |
-| **M4** | DAG Engine | **IMPLEMENTED** | Immutable pure-Python `WorkflowDAG` (`dag.py`), `O(V + E)` deterministic FIFO Kahn topological sort, execution levels, iterative cycle reconstruction, ancestors/descendants, basic readiness (`completed` + `pending`), and `validate_workflow()` cycle integration on `milestone/m04-dag-engine`. |
-| **M5** | State Machine and Retry | **MISSING** | No workflow/stage state machines, backoff, retry, or deadline logic exists. |
+| **M4** | DAG Engine | **IMPLEMENTED** | Immutable pure-Python `WorkflowDAG` (`dag.py`), `O(V + E)` deterministic FIFO Kahn topological sort, execution levels, iterative cycle reconstruction, ancestors/descendants, basic readiness (`completed` + `pending`), and `validate_workflow()` cycle integration (`ac85c10` on `main`). |
+| **M5** | State Machine and Retry | **IMPLEMENTED** | Workflow/stage state machines (`state_machine.py`), `FailFast`/`ContinueIndependent` failure policies with termination requests, controlled `begin_stage_attempt()`, bounded exponential backoff with deterministic jitter, UTC deadlines, and restart-safe `StageStatus`/CRD timestamps (`attemptStartedAt`, `attemptFinishedAt`, `nextRetryAt`) on `milestone/m05-state-machine-retry`. |
 | **M6** | Kubernetes Adapter and Job Builder | **MISSING** | No Kubernetes client adapters, Job builder, or Pod security defaults exist. |
 | **M7** | Kopf Operator | **MISSING** | No Kopf operator handlers, reconciler, or CR-to-Job execution flow exists. |
 | **M8** | Reliability | **MISSING** | No concurrency limits, restart recovery, suspend/resume, cleanup, or conflict handling exists. |
@@ -87,9 +87,9 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, **M2 (`27021c5`)**, and **M3 (`51307fc`)** are merged and pushed on `origin/main`.
-2. **M4 — DAG Engine** is implemented on `milestone/m04-dag-engine` (awaiting user review/approval before pushing or merging).
-3. **Next Milestone:** **M5 — State Machine and Retry** (pending approval).
+1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, **M2 (`27021c5`)**, **M3 (`51307fc`)**, and **M4 (`ac85c10`)** are merged and pushed on `origin/main`.
+2. **M5 — State Machine and Retry** is implemented on `milestone/m05-state-machine-retry` (awaiting user review/approval before pushing or merging).
+3. **Next Milestone:** **M6 — Kubernetes Adapter and Job Builder** (pending approval).
 
 ---
 
@@ -192,3 +192,26 @@ Verified directly on the host machine during M0:
 
 ### Known Limitations
 - Same host constraint as M02/M03: `docker`, `kubectl`, and `kind` are absent on `PATH`.
+
+---
+
+## 10. Milestone Log — M05 (State Machine & Retry)
+
+### What Was Implemented
+- **Persistence Additions (`src/workloadpilot/domain/models.py`, `config/crd/batchworkflows.yaml`):** Added optional backward-compatible `attempt_started_at`, `attempt_finished_at`, and `next_retry_at` (`attemptStartedAt`, `attemptFinishedAt`, `nextRetryAt`) to `StageStatus` and the CRD schema with chronological timestamp invariants.
+- **State Machine & Failure Policies (`src/workloadpilot/domain/state_machine.py`):** Complete `LEGAL_WORKFLOW_TRANSITIONS` (all 6 `WorkflowPhase` values) and `LEGAL_STAGE_TRANSITIONS` (all 8 `StagePhase` values), `InvalidStateTransitionError` guarding direct generic `Ready -> Running` bypass, `FailFast` and `ContinueIndependent` policy evaluators that never mark `Running` stages `Skipped` and emit `StageTerminationRequest` items, plus `summarize_workflow_counts` and `derive_workflow_phase`.
+- **Retry, Backoff, Jitter & Deadlines (`src/workloadpilot/domain/retry_policy.py`):** Controlled `begin_stage_attempt()`, `complete_stage_attempt_succeeded()`, `evaluate_stage_failure()`, `compute_backoff_seconds()` (bounded exponential + equal jitter), `compute_attempt_duration()` (excluding retry backoff), `evaluate_deadlines()`, `evaluate_workflow_deadline()`, `is_retry_backoff_elapsed()`, and `evaluate_retrying_stage()` using timezone-aware UTC datetimes and injectable `Clock`/`RandomSource`.
+- **Documentation:** Added `docs/M05-STATE-MACHINE-RETRY.md` and updated `README.md`.
+
+### Architectural Decisions
+- Kept M05 100% pure Python with zero Kubernetes API client or Kopf imports.
+- Separated workflow deadline detection, retry/attempt prevention, logical failure decisions, and advisory `StageTerminationRequest` emission so Python state transitions never pretend running Kubernetes Jobs have stopped.
+
+### Tests & Checks Executed (M05)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **173 passed**, **96% total branch coverage** (`models.py` 97%, `state_machine.py` 96%, `retry_policy.py` 95%).
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **42 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found in 36 source files**.
+
+### Known Limitations
+- Same host constraint as M02–M04: `docker`, `kubectl`, and `kind` are absent on `PATH`.
