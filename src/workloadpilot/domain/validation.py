@@ -310,18 +310,8 @@ def validate_k8s_annotation_key(key: str) -> str:
     return _validate_k8s_qualified_key(key, kind="annotation")
 
 
-def format_job_name(workflow_name: str, stage_name: str, attempt: int = 1) -> str:
-    """Build and validate the deterministic Kubernetes Job name for a stage attempt."""
-    if attempt < 1:
-        raise DomainValidationError("attempt must be >= 1", code="INVALID_ATTEMPT")
-    wf = validate_dns_label(workflow_name, field_name="metadata.name")
-    stage = validate_dns_label(stage_name, field_name="stage.name")
-    candidate = f"{wf}-{stage}-{attempt}"
-    return validate_job_name(candidate)
-
-
 def validate_job_name(job_name: str) -> str:
-    """Validate a Kubernetes Job name against the 63-character label/DNS-1123 budget."""
+    """Validate a Kubernetes Job name (DNS-1123 subdomain, <= 63 chars for Pod label safety)."""
     if not isinstance(job_name, str) or not job_name.strip():
         raise DomainValidationError("job name must not be empty", code="INVALID_JOB_NAME")
     stripped = job_name.strip()
@@ -331,12 +321,22 @@ def validate_job_name(job_name: str) -> str:
             f"Kubernetes {JOB_NAME_MAX_LENGTH}-character limit",
             code="JOB_NAME_TOO_LONG",
         )
-    if not DNS_LABEL_PATTERN.match(stripped):
+    if not DNS_SUBDOMAIN_PATTERN.match(stripped):
         raise DomainValidationError(
-            f"Job name '{stripped}' must match Kubernetes DNS-1123 label format",
+            f"Job name '{stripped}' must match Kubernetes DNS-1123 subdomain format",
             code="INVALID_JOB_NAME",
         )
     return stripped
+
+
+def format_job_name(workflow_name: str, stage_name: str, attempt: int = 1) -> str:
+    """Build and validate the deterministic Kubernetes Job name for a stage attempt."""
+    if attempt < 1:
+        raise DomainValidationError("attempt must be >= 1", code="INVALID_ATTEMPT")
+    wf = validate_dns_subdomain(workflow_name, field_name="metadata.name")
+    stage = validate_dns_label(stage_name, field_name="stage.name")
+    candidate = f"{wf}-{stage}-{attempt}"
+    return validate_job_name(candidate)
 
 
 def validate_dns_label(value: str, field_name: str = "name") -> str:

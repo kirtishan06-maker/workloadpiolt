@@ -15,6 +15,7 @@ from workloadpilot.domain.validation import (
     parse_memory_bytes,
     parse_workflow_yaml_dict,
     validate_dns_label,
+    validate_dns_subdomain,
     validate_env_var_name,
     validate_finite_multiplier,
     validate_image_reference,
@@ -233,7 +234,7 @@ class WorkflowMetadata(BaseModel):
     @field_validator("name")
     @classmethod
     def _validate_name(cls, value: str) -> str:
-        return validate_dns_label(value, field_name="metadata.name")
+        return validate_dns_subdomain(value, field_name="metadata.name")
 
     @field_validator("namespace")
     @classmethod
