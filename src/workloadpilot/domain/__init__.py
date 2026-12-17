@@ -1,5 +1,6 @@
 """Domain models, enumerations, and deterministic validation for WorkloadPilot."""
 
+from workloadpilot.domain.dag import WorkflowDAG, get_ready_stages
 from workloadpilot.domain.enums import FailurePolicy, PullPolicy, StagePhase, WorkflowPhase
 from workloadpilot.domain.models import (
     API_GROUP,
@@ -102,6 +103,7 @@ __all__ = [
     "ValidationIssue",
     "ValidationResult",
     "ValidationSeverity",
+    "WorkflowDAG",
     "WorkflowMetadata",
     "WorkflowPhase",
     "WorkflowSpec",
@@ -109,6 +111,7 @@ __all__ = [
     "WorkflowStatus",
     "WorkflowValidationError",
     "format_job_name",
+    "get_ready_stages",
     "normalize_resource_quantities",
     "normalize_stage_resources",
     "parse_cpu_millicores",
