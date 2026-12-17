@@ -5,7 +5,7 @@
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M02 — CRD and Schema
+**Current Milestone:** M03 — Domain Validation
 
 ---
 
@@ -42,8 +42,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 |---|---|---|---|
 | **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created (`2c7648c`), pushed to `origin/milestone/m00-repository-audit` and `origin/main`. |
 | **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified (`19e188f` on `main`). |
-| **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, deterministic domain validation, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests implemented on `milestone/m02-crd-schema` (local cluster `kind`/`kubectl` CRD apply deferred—tools unavailable). |
-| **M3** | Domain Validation | **MISSING** | No domain models or validation logic exist. |
+| **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests (`27021c5` on `main`). |
+| **M3** | Domain Validation | **IMPLEMENTED** | Hardened duplicate-key-safe YAML ingestion, per-resource Kubernetes naming & attempt-suffixed Job name validation, Decimal resource normalization, explicit bounded policy inheritance (`policies.py`), and multi-issue structured validation (`validator.py`) on `milestone/m03-domain-validation`. |
 | **M4** | DAG Engine | **MISSING** | No graph, topological sort, cycle detection, or ready-stage scheduler exists. |
 | **M5** | State Machine and Retry | **MISSING** | No workflow/stage state machines, backoff, retry, or deadline logic exists. |
 | **M6** | Kubernetes Adapter and Job Builder | **MISSING** | No Kubernetes client adapters, Job builder, or Pod security defaults exist. |
@@ -87,9 +87,9 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. **M0 (`2c7648c`)** and **M1 (`19e188f`)** are merged and pushed on `origin/main`.
-2. **M2 — CRD and Schema** is implemented on `milestone/m02-crd-schema` (awaiting user review/approval before pushing or merging).
-3. **Next Milestone:** **M3 — Domain Validation / DAG Engine** (pending approval).
+1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, and **M2 (`27021c5`)** are merged and pushed on `origin/main`.
+2. **M3 — Domain Validation** is implemented on `milestone/m03-domain-validation` (awaiting user review/approval before pushing or merging).
+3. **Next Milestone:** **M4 — DAG Engine** (pending approval).
 
 ---
 
@@ -143,3 +143,28 @@ Verified directly on the host machine during M0:
 
 ### Known Limitations
 - Live cluster CRD validation (`kubectl apply --dry-run=server` / `kind`) was **not performed** because `docker`, `kubectl`, and `kind` are unavailable on `PATH`. All YAML, structural OpenAPI schema invariants, and example manifests were validated locally through Python tests.
+
+---
+
+## 8. Milestone Log — M03 (Domain Validation)
+
+### What Was Implemented
+- **Hardened YAML Parsing (`src/workloadpilot/domain/validation.py`):** `_DuplicateKeySafeLoader` and `parse_workflow_yaml_dict` rejecting duplicate keys at any depth, multi-document streams, empty/comment-only inputs, non-string inputs, non-mapping roots, and malformed/unsafe YAML tags.
+- **Kubernetes Resource-Specific Naming (`src/workloadpilot/domain/validation.py`, `models.py`):** Widened `WorkflowMetadata.name` to Kubernetes DNS-1123 subdomain (253 chars) while keeping Namespace/Stage names at DNS-1123 label (63 chars), added label/annotation key & label value validation, and `format_job_name` / `validate_job_name` enforcing the 63-char Pod-label budget including the attempt suffix (`1 + max_retries`).
+- **Exact Resource Normalization (`src/workloadpilot/domain/validation.py`):** Decimal/integer `parse_cpu_millicores`, `parse_memory_bytes`, `normalize_resource_quantities`, and `normalize_stage_resources` rejecting fractional bytes, sub-millicore CPU, and negative/zero values without float precision drift.
+- **Explicit Policy Inheritance (`src/workloadpilot/domain/policies.py`):** `resolve_effective_retry_policy`, `resolve_effective_stage_timeout`, `resolve_effective_workflow_timeout`, `resolve_effective_ttl_seconds`, and `resolve_effective_stage_policies` with `stage > workflow > documented bounded default` precedence.
+- **Multi-Issue Structured Validator (`src/workloadpilot/domain/validator.py`):** `ValidationSeverity`, `ValidationIssue`, `ValidationResult`, `WorkflowValidationError`, `validate_workflow`, `validate_workflow_dict`, `validate_workflow_yaml`, and `validate_workflow_or_raise` reporting all independent errors (`valid=False`) and warnings (`valid=True` when no errors exist).
+- **Documentation:** Added `docs/M03-DOMAIN-VALIDATION.md` and updated `README.md`.
+
+### Architectural Decisions
+- Kept model-level structural validation (`models.py`) separate from comprehensive domain validation (`validator.py`) without duplicating field checks: `validate_workflow_dict` delegates schema checks to `BatchWorkflow.model_validate` and converts all Pydantic errors into `ValidationIssue` entries.
+- Kept all DAG adjacency structures, cycle detection, Kahn's topological sort, and ready-stage scheduling cleanly deferred to M04.
+
+### Tests & Checks Executed (M03)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **140 passed in 3.70s**, **96% total branch coverage** (`enums.py` 100%, `models.py` 97%, `policies.py` 100%, `validation.py` 95%, `validator.py` 94%).
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **33 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found in 30 source files**.
+
+### Known Limitations
+- Same host constraint as M02: `docker`, `kubectl`, and `kind` are absent on `PATH`, so live Kubernetes API-server validation remains deferred.

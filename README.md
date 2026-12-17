@@ -6,12 +6,13 @@ A Python-first, Kubernetes-native batch workflow orchestration platform.
 
 ## Current Milestone Status
 
-- **M00 — Repository Audit:** Implemented (`main` @ `2c7648c`)
-- **M01 — Python Foundation:** Implemented (`main` @ `19e188f`)
-- **M02 — CRD & Schema:** Implemented on `milestone/m02-crd-schema`
-- **Next:** M03 — Domain Validation / DAG Engine
+- **M0 — Repository Audit:** Implemented (`main` @ `2c7648c`)
+- **M1 — Python Foundation:** Implemented (`main` @ `19e188f`)
+- **M2 — CRD & Schema:** Implemented (`main` @ `27021c5`)
+- **M3 — Domain Validation:** Implemented on `milestone/m03-domain-validation`
+- **Next:** M4 — DAG Engine
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md) for details.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), and [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md) for details.
 
 ## Package & Repository Layout
 
@@ -25,7 +26,9 @@ src/workloadpilot/
 ├── domain/
 │   ├── enums.py                 # WorkflowPhase, StagePhase, FailurePolicy, PullPolicy
 │   ├── models.py                # BatchWorkflow Pydantic v2 domain models
-│   └── validation.py            # Deterministic domain & resource validators
+│   ├── policies.py              # Explicit policy inheritance & bounded defaults
+│   ├── validation.py            # Hardened YAML, K8s naming, & Decimal resource normalization
+│   └── validator.py             # Multi-issue structured workflow validator
 ├── operator/
 │   └── settings.py              # Kopf operator settings
 ├── kubernetes/                  # Kubernetes adapters & Job builder (M6)
@@ -61,7 +64,7 @@ mypy src tests
 ## Validating a BatchWorkflow Manifest Locally
 
 ```powershell
-python -c "from pathlib import Path; from workloadpilot.domain import BatchWorkflow; wf = BatchWorkflow.from_yaml(Path('examples/parallel-workflow.yaml').read_text()); print(wf.metadata.name, len(wf.spec.stages))"
+python -c "from pathlib import Path; from workloadpilot.domain import validate_workflow_yaml; res = validate_workflow_yaml(Path('examples/parallel-workflow.yaml').read_text()); print('valid:', res.valid, 'errors:', len(res.errors), 'warnings:', len(res.warnings))"
 ```
 
 ## Configuration Environment Variables
