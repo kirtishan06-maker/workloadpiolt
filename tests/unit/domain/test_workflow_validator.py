@@ -212,3 +212,54 @@ def test_subdomain_workflow_name_allowed_when_job_names_stay_within_63_chars() -
     assert res.valid is True
     assert res.errors == []
     assert all(w.code != "UNPINNED_IMAGE_TAG" for w in res.warnings)
+
+
+@pytest.mark.unit
+def test_validate_workflow_and_yaml_detect_cycles_alongside_other_issues() -> None:
+    cyclic_yaml = """
+    apiVersion: workflows.workloadpilot.dev/v1alpha1
+    kind: BatchWorkflow
+    metadata:
+      name: cyclic-wf
+      labels:
+        bad key: ok
+    spec:
+      timeoutSeconds: 600
+      stages:
+        - name: step-a
+          image: python:3.12-slim
+          dependsOn:
+            - step-b
+          command: [""]
+        - name: step-b
+          image: python:3.12-slim
+          dependsOn:
+            - step-a
+    """
+    res = validate_workflow_yaml(cyclic_yaml)
+    assert res.valid is False
+    codes = [issue.code for issue in res.errors]
+    assert "INVALID_LABEL_KEY" in codes
+    assert "EMPTY_COMMAND_ITEM" in codes
+    assert codes.count("DAG_CYCLE_DETECTED") == 1
+    cycle_issue = next(issue for issue in res.errors if issue.code == "DAG_CYCLE_DETECTED")
+    assert cycle_issue.field_path == "spec.stages"
+    assert "step-a -> step-b -> step-a" in cycle_issue.message
+
+
+@pytest.mark.unit
+def test_validate_workflow_dict_does_not_duplicate_stage_reference_errors() -> None:
+    bad_dict = {
+        "apiVersion": API_GROUP_VERSION,
+        "kind": WORKFLOW_KIND,
+        "metadata": {"name": "unknown-dep-wf"},
+        "spec": {
+            "stages": [
+                {"name": "step-a", "image": "python:3.12-slim", "dependsOn": ["missing"]},
+            ]
+        },
+    }
+    res = validate_workflow_dict(bad_dict)
+    assert res.valid is False
+    assert len(res.errors) == 1
+    assert "unknown stage" in res.errors[0].message

@@ -5,7 +5,7 @@
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M03 — Domain Validation
+**Current Milestone:** M04 — DAG Engine
 
 ---
 
@@ -43,8 +43,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 | **M0** | Repository Audit | **IMPLEMENTED** | Audit executed, `docs/IMPLEMENTATION_STATUS.md` created (`2c7648c`), pushed to `origin/milestone/m00-repository-audit` and `origin/main`. |
 | **M1** | Python Foundation | **IMPLEMENTED** | `pyproject.toml`, `requirements.lock`, `src/workloadpilot/` package layout, Pydantic v2 settings, structured logging with secret redaction, Ruff, strict mypy, and pytest suite verified (`19e188f` on `main`). |
 | **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests (`27021c5` on `main`). |
-| **M3** | Domain Validation | **IMPLEMENTED** | Hardened duplicate-key-safe YAML ingestion, per-resource Kubernetes naming & attempt-suffixed Job name validation, Decimal resource normalization, explicit bounded policy inheritance (`policies.py`), and multi-issue structured validation (`validator.py`) on `milestone/m03-domain-validation`. |
-| **M4** | DAG Engine | **MISSING** | No graph, topological sort, cycle detection, or ready-stage scheduler exists. |
+| **M3** | Domain Validation | **IMPLEMENTED** | Hardened duplicate-key-safe YAML ingestion, per-resource Kubernetes naming & attempt-suffixed Job name validation, Decimal resource normalization, explicit bounded policy inheritance (`policies.py`), and multi-issue structured validation (`validator.py`) (`51307fc` on `main`). |
+| **M4** | DAG Engine | **IMPLEMENTED** | Immutable pure-Python `WorkflowDAG` (`dag.py`), `O(V + E)` deterministic FIFO Kahn topological sort, execution levels, iterative cycle reconstruction, ancestors/descendants, basic readiness (`completed` + `pending`), and `validate_workflow()` cycle integration on `milestone/m04-dag-engine`. |
 | **M5** | State Machine and Retry | **MISSING** | No workflow/stage state machines, backoff, retry, or deadline logic exists. |
 | **M6** | Kubernetes Adapter and Job Builder | **MISSING** | No Kubernetes client adapters, Job builder, or Pod security defaults exist. |
 | **M7** | Kopf Operator | **MISSING** | No Kopf operator handlers, reconciler, or CR-to-Job execution flow exists. |
@@ -87,9 +87,9 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, and **M2 (`27021c5`)** are merged and pushed on `origin/main`.
-2. **M3 — Domain Validation** is implemented on `milestone/m03-domain-validation` (awaiting user review/approval before pushing or merging).
-3. **Next Milestone:** **M4 — DAG Engine** (pending approval).
+1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, **M2 (`27021c5`)**, and **M3 (`51307fc`)** are merged and pushed on `origin/main`.
+2. **M4 — DAG Engine** is implemented on `milestone/m04-dag-engine` (awaiting user review/approval before pushing or merging).
+3. **Next Milestone:** **M5 — State Machine and Retry** (pending approval).
 
 ---
 
@@ -168,3 +168,27 @@ Verified directly on the host machine during M0:
 
 ### Known Limitations
 - Same host constraint as M02: `docker`, `kubectl`, and `kind` are absent on `PATH`, so live Kubernetes API-server validation remains deferred.
+
+---
+
+## 9. Milestone Log — M04 (DAG Engine)
+
+### What Was Implemented
+- **Immutable `WorkflowDAG` (`src/workloadpilot/domain/dag.py`):** Builds `stage_order`, `dependencies` (reverse adjacency), `dependents` (forward adjacency), `in_degree`, `roots`, `leaves`, `topological_order`, and `execution_levels` from `Sequence[StageLike]` or `BatchWorkflow`, exposing `tuple` and `MappingProxyType` structures immutable to callers.
+- **Deterministic FIFO Kahn's Algorithm (`O(V + E)`):** Uses `collections.deque` preserving workflow input order for initial roots and adjacency lists, and computes execution waves in `O(V + E)`.
+- **Iterative Cycle Detection & Path Reconstruction:** Reconstructs exact forward directed cycle paths (`u -> ... -> u`) iteratively without recursion, raising `DomainValidationError(..., code="DAG_CYCLE_DETECTED")`.
+- **Graph Queries & Basic Readiness:** `dependencies_of`, `dependents_of`, iterative `ancestors_of` and `descendants_of`, plus `ready_stages(completed, pending)` / `get_ready_stages()` limited to completed dependencies and pending stages while rejecting unknown stage names (`DAG_UNKNOWN_STAGE`).
+- **Validator & M03 Reuse:** Updated `validate_stage_references` in `validation.py` with stable `DAG_*` error codes and integrated `WorkflowDAG.from_stages` into `validate_workflow()` without duplicating schema or metadata checks.
+- **Documentation:** Added `docs/M04-DAG-ENGINE.md` and updated `README.md`.
+
+### Architectural Decisions
+- Kept M04 strictly limited to pure-Python DAG and dependency analysis; concurrency-limit enforcement, `RUNNING`/`RETRYING` slot accounting, retry-aware scheduling, and failure pruning remain deferred to M05+.
+
+### Tests & Checks Executed (M04)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **160 passed in 2.61s**, **97% total branch coverage** (`dag.py` 99%, `domain/__init__.py` 100%, `enums.py` 100%, `models.py` 97%, `policies.py` 100%, `validation.py` 95%, `validator.py` 94%).
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **36 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found in 32 source files**.
+
+### Known Limitations
+- Same host constraint as M02/M03: `docker`, `kubectl`, and `kind` are absent on `PATH`.

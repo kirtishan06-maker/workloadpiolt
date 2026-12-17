@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import ValidationError as PydanticValidationError
 
+from workloadpilot.domain.dag import WorkflowDAG
 from workloadpilot.domain.models import BatchWorkflow
 from workloadpilot.domain.policies import resolve_effective_retry_policy
 from workloadpilot.domain.validation import (
@@ -193,6 +194,19 @@ def validate_workflow(workflow: BatchWorkflow) -> ValidationResult:
                     ),
                 )
             )
+
+    # 5. DAG structure & cycle detection (reusing M03 stage-reference rules)
+    try:
+        WorkflowDAG.from_stages(workflow.spec.stages)
+    except DomainValidationError as exc:
+        issues.append(
+            ValidationIssue(
+                code=exc.code,
+                severity=ValidationSeverity.ERROR,
+                field_path="spec.stages",
+                message=str(exc),
+            )
+        )
 
     return ValidationResult.from_issues(issues)
 
