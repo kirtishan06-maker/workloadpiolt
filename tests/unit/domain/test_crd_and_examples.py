@@ -113,6 +113,13 @@ def test_example_manifests_validate_and_match_crd_fields(example_path: Path) -> 
     reparsed = BatchWorkflow.model_validate(serialized)
     assert reparsed == workflow
 
+    # Verify M3 comprehensive validation succeeds for every example manifest
+    from workloadpilot.domain import validate_workflow_yaml
+
+    result = validate_workflow_yaml(raw_yaml)
+    assert result.valid is True
+    assert result.errors == []
+
 
 @pytest.mark.unit
 def test_required_example_files_present() -> None:
