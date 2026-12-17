@@ -1,1 +1,71 @@
 """Kubernetes API client adapters, Job builder, observers, and status helpers."""
+
+from workloadpilot.kubernetes.client import (
+    WORKFLOW_PLURAL,
+    KubernetesAdapterError,
+    KubernetesClientPort,
+    KubernetesConflictError,
+    KubernetesNotFoundError,
+    KubernetesPermissionError,
+    KubernetesValidationError,
+    OfficialKubernetesAdapter,
+    load_kubernetes_api_client,
+)
+from workloadpilot.kubernetes.job_builder import (
+    ANNOTATION_WORKFLOW_UID,
+    LABEL_ATTEMPT,
+    LABEL_MANAGED_BY,
+    LABEL_PART_OF,
+    LABEL_STAGE,
+    LABEL_WORKFLOW,
+    JobBuilderConfig,
+    JobBuildError,
+    build_stage_job,
+    build_stage_job_by_name,
+    redact_job_for_logging,
+    validate_job_spec,
+)
+from workloadpilot.kubernetes.observers import (
+    JobObservation,
+    ObservedJobState,
+    PodTerminationObservation,
+    observe_job,
+    observe_pod_termination,
+)
+from workloadpilot.kubernetes.status import (
+    build_workflow_status_patch,
+    parse_batch_workflow,
+    parse_workflow_status,
+)
+
+__all__ = [
+    "ANNOTATION_WORKFLOW_UID",
+    "LABEL_ATTEMPT",
+    "LABEL_MANAGED_BY",
+    "LABEL_PART_OF",
+    "LABEL_STAGE",
+    "LABEL_WORKFLOW",
+    "WORKFLOW_PLURAL",
+    "JobBuildError",
+    "JobBuilderConfig",
+    "JobObservation",
+    "KubernetesAdapterError",
+    "KubernetesClientPort",
+    "KubernetesConflictError",
+    "KubernetesNotFoundError",
+    "KubernetesPermissionError",
+    "KubernetesValidationError",
+    "ObservedJobState",
+    "OfficialKubernetesAdapter",
+    "PodTerminationObservation",
+    "build_stage_job",
+    "build_stage_job_by_name",
+    "build_workflow_status_patch",
+    "load_kubernetes_api_client",
+    "observe_job",
+    "observe_pod_termination",
+    "parse_batch_workflow",
+    "parse_workflow_status",
+    "redact_job_for_logging",
+    "validate_job_spec",
+]
