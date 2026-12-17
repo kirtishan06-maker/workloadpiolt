@@ -7,14 +7,30 @@ import re
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import yaml
 from pydantic import BaseModel, ConfigDict
 
+if TYPE_CHECKING:
+    from workloadpilot.domain.models import ResourceQuantities, ResourceRequirements
+
 # Kubernetes DNS-1123 label: lowercase alphanumeric and '-', 1..63 chars.
 DNS_LABEL_MAX_LENGTH = 63
 DNS_LABEL_PATTERN = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+
+# Kubernetes DNS-1123 subdomain: dot-separated DNS-1123 labels, 1..253 chars.
+DNS_SUBDOMAIN_MAX_LENGTH = 253
+DNS_SUBDOMAIN_PATTERN = re.compile(
+    r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+)
+
+# Kubernetes label/annotation name segment & label value: 1..63 chars, alphanumeric ends.
+K8S_NAME_SEGMENT_MAX_LENGTH = 63
+K8S_NAME_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9_.-]*[A-Za-z0-9])?$")
+
+# Kubernetes Job names propagate into pod label `batch.kubernetes.io/job-name` (max 63 chars).
+JOB_NAME_MAX_LENGTH = 63
 
 # Standard POSIX / Kubernetes environment variable identifier.
 ENV_VAR_NAME_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -193,6 +209,136 @@ class StageLike(Protocol):
     def depends_on(self) -> Sequence[str]: ...
 
 
+class NormalizedResourceQuantities(BaseModel):
+    """Canonical integer resource values (millicores for CPU, bytes for memory)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    cpu_millicores: int | None = None
+    memory_bytes: int | None = None
+
+
+class NormalizedResources(BaseModel):
+    """Canonical normalized resource requests and limits for a stage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    requests: NormalizedResourceQuantities | None = None
+    limits: NormalizedResourceQuantities | None = None
+
+
+def validate_dns_subdomain(value: str, field_name: str = "subdomain") -> str:
+    """Validate a Kubernetes DNS-1123 subdomain identifier (1..253 chars)."""
+    if not isinstance(value, str):
+        raise DomainValidationError(f"{field_name} must be a string", code="INVALID_SUBDOMAIN")
+    stripped = value.strip()
+    if not stripped:
+        raise DomainValidationError(f"{field_name} must not be empty", code="INVALID_SUBDOMAIN")
+    if len(stripped) > DNS_SUBDOMAIN_MAX_LENGTH:
+        raise DomainValidationError(
+            f"{field_name} '{stripped}' exceeds {DNS_SUBDOMAIN_MAX_LENGTH} characters",
+            code="INVALID_SUBDOMAIN",
+        )
+    if not DNS_SUBDOMAIN_PATTERN.match(stripped):
+        raise DomainValidationError(
+            f"{field_name} '{stripped}' must match DNS-1123 subdomain format",
+            code="INVALID_SUBDOMAIN",
+        )
+    return stripped
+
+
+def _validate_k8s_qualified_key(key: str, *, kind: str) -> str:
+    """Validate a Kubernetes label or annotation key ([dns-subdomain/]name-segment)."""
+    if not isinstance(key, str):
+        raise DomainValidationError(
+            f"{kind} key must be a string",
+            code=f"INVALID_{kind.upper()}_KEY",
+        )
+    if not key or key.strip() != key:
+        raise DomainValidationError(
+            f"{kind} key '{key}' must be non-empty without surrounding whitespace",
+            code=f"INVALID_{kind.upper()}_KEY",
+        )
+    parts = key.split("/")
+    if len(parts) > 2:
+        raise DomainValidationError(
+            f"{kind} key '{key}' must contain at most one '/' separator",
+            code=f"INVALID_{kind.upper()}_KEY",
+        )
+    if len(parts) == 2:
+        prefix, name = parts
+        if not prefix or not name:
+            raise DomainValidationError(
+                f"{kind} key '{key}' must have non-empty prefix and name around '/'",
+                code=f"INVALID_{kind.upper()}_KEY",
+            )
+        validate_dns_subdomain(prefix, field_name=f"{kind} key prefix")
+    else:
+        name = parts[0]
+
+    if len(name) > K8S_NAME_SEGMENT_MAX_LENGTH or not K8S_NAME_SEGMENT_PATTERN.match(name):
+        raise DomainValidationError(
+            f"{kind} key name '{name}' must be 1..63 chars of [A-Za-z0-9_.-] "
+            "starting and ending with alphanumeric",
+            code=f"INVALID_{kind.upper()}_KEY",
+        )
+    return key
+
+
+def validate_k8s_label_key(key: str) -> str:
+    """Validate a Kubernetes metadata label key."""
+    return _validate_k8s_qualified_key(key, kind="label")
+
+
+def validate_k8s_label_value(value: str) -> str:
+    """Validate a Kubernetes metadata label value (empty or 1..63 label chars)."""
+    if not isinstance(value, str):
+        raise DomainValidationError("label value must be a string", code="INVALID_LABEL_VALUE")
+    if value == "":
+        return value
+    if len(value) > K8S_NAME_SEGMENT_MAX_LENGTH or not K8S_NAME_SEGMENT_PATTERN.match(value):
+        raise DomainValidationError(
+            f"label value '{value}' must be empty or 1..63 chars of [A-Za-z0-9_.-] "
+            "starting and ending with alphanumeric",
+            code="INVALID_LABEL_VALUE",
+        )
+    return value
+
+
+def validate_k8s_annotation_key(key: str) -> str:
+    """Validate a Kubernetes metadata annotation key."""
+    return _validate_k8s_qualified_key(key, kind="annotation")
+
+
+def format_job_name(workflow_name: str, stage_name: str, attempt: int = 1) -> str:
+    """Build and validate the deterministic Kubernetes Job name for a stage attempt."""
+    if attempt < 1:
+        raise DomainValidationError("attempt must be >= 1", code="INVALID_ATTEMPT")
+    wf = validate_dns_label(workflow_name, field_name="metadata.name")
+    stage = validate_dns_label(stage_name, field_name="stage.name")
+    candidate = f"{wf}-{stage}-{attempt}"
+    return validate_job_name(candidate)
+
+
+def validate_job_name(job_name: str) -> str:
+    """Validate a Kubernetes Job name against the 63-character label/DNS-1123 budget."""
+    if not isinstance(job_name, str) or not job_name.strip():
+        raise DomainValidationError("job name must not be empty", code="INVALID_JOB_NAME")
+    stripped = job_name.strip()
+    if len(stripped) > JOB_NAME_MAX_LENGTH:
+        raise DomainValidationError(
+            f"generated Job name '{stripped}' ({len(stripped)} chars) exceeds "
+            f"Kubernetes {JOB_NAME_MAX_LENGTH}-character limit",
+            code="JOB_NAME_TOO_LONG",
+        )
+    if not DNS_LABEL_PATTERN.match(stripped):
+        raise DomainValidationError(
+            f"Job name '{stripped}' must match Kubernetes DNS-1123 label format",
+            code="INVALID_JOB_NAME",
+        )
+    return stripped
+
+
 def validate_dns_label(value: str, field_name: str = "name") -> str:
     """Validate and normalize a Kubernetes DNS-1123 label identifier."""
     if not isinstance(value, str):
@@ -295,10 +441,47 @@ def parse_memory_bytes(value: str) -> int:
     if magnitude <= 0:
         raise DomainValidationError(f"memory quantity '{stripped}' must be greater than 0")
 
-    total_bytes = int(magnitude * Decimal(_MEMORY_MULTIPLIERS[unit]))
+    exact_bytes = magnitude * Decimal(_MEMORY_MULTIPLIERS[unit])
+    total_bytes = int(exact_bytes)
     if total_bytes <= 0:
         raise DomainValidationError(f"memory quantity '{stripped}' must be greater than 0 bytes")
+    if exact_bytes != Decimal(total_bytes):
+        raise DomainValidationError(
+            f"memory quantity '{stripped}' does not resolve to an exact integer number of bytes"
+        )
     return total_bytes
+
+
+def normalize_resource_quantities(quantities: ResourceQuantities) -> NormalizedResourceQuantities:
+    """Convert ResourceQuantities into exact integer millicores and bytes."""
+    return NormalizedResourceQuantities(
+        cpu_millicores=(
+            parse_cpu_millicores(quantities.cpu) if quantities.cpu is not None else None
+        ),
+        memory_bytes=(
+            parse_memory_bytes(quantities.memory) if quantities.memory is not None else None
+        ),
+    )
+
+
+def normalize_stage_resources(
+    resources: ResourceRequirements | None,
+) -> NormalizedResources | None:
+    """Normalize a stage's ResourceRequirements into canonical integer millicores/bytes."""
+    if resources is None:
+        return None
+    return NormalizedResources(
+        requests=(
+            normalize_resource_quantities(resources.requests)
+            if resources.requests is not None
+            else None
+        ),
+        limits=(
+            normalize_resource_quantities(resources.limits)
+            if resources.limits is not None
+            else None
+        ),
+    )
 
 
 def validate_resource_bounds(
@@ -366,21 +549,36 @@ def validate_stage_references(stages: Sequence[StageLike]) -> None:
 __all__ = [
     "DNS_LABEL_MAX_LENGTH",
     "DNS_LABEL_PATTERN",
+    "DNS_SUBDOMAIN_MAX_LENGTH",
+    "DNS_SUBDOMAIN_PATTERN",
     "ENV_VAR_NAME_PATTERN",
     "IMAGE_REF_PATTERN",
+    "JOB_NAME_MAX_LENGTH",
+    "K8S_NAME_SEGMENT_MAX_LENGTH",
+    "K8S_NAME_SEGMENT_PATTERN",
     "DomainValidationError",
+    "NormalizedResourceQuantities",
+    "NormalizedResources",
     "StageLike",
     "ValidationIssue",
     "ValidationResult",
     "ValidationSeverity",
     "WorkflowValidationError",
+    "format_job_name",
+    "normalize_resource_quantities",
+    "normalize_stage_resources",
     "parse_cpu_millicores",
     "parse_memory_bytes",
     "parse_workflow_yaml_dict",
     "validate_dns_label",
+    "validate_dns_subdomain",
     "validate_env_var_name",
     "validate_finite_multiplier",
     "validate_image_reference",
+    "validate_job_name",
+    "validate_k8s_annotation_key",
+    "validate_k8s_label_key",
+    "validate_k8s_label_value",
     "validate_resource_bounds",
     "validate_stage_references",
 ]
