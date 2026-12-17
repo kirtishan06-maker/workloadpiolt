@@ -10,10 +10,11 @@ A Python-first, Kubernetes-native batch workflow orchestration platform.
 - **M1 — Python Foundation:** Implemented (`main` @ `19e188f`)
 - **M2 — CRD & Schema:** Implemented (`main` @ `27021c5`)
 - **M3 — Domain Validation:** Implemented (`main` @ `51307fc`)
-- **M4 — DAG Engine:** Implemented on `milestone/m04-dag-engine`
-- **Next:** M5 — State Machine and Retry
+- **M4 — DAG Engine:** Implemented (`main` @ `ac85c10`)
+- **M5 — State Machine & Retry:** Implemented on `milestone/m05-state-machine-retry`
+- **Next:** M6 — Kubernetes Adapter and Job Builder
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), and [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md) for details.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md), and [docs/M05-STATE-MACHINE-RETRY.md](docs/M05-STATE-MACHINE-RETRY.md) for details.
 
 ## Package & Repository Layout
 
@@ -29,6 +30,8 @@ src/workloadpilot/
 │   ├── enums.py                 # WorkflowPhase, StagePhase, FailurePolicy, PullPolicy
 │   ├── models.py                # BatchWorkflow Pydantic v2 domain models
 │   ├── policies.py              # Explicit policy inheritance & bounded defaults
+│   ├── retry_policy.py          # Retry eligibility, bounded backoff, jitter, & UTC deadlines
+│   ├── state_machine.py         # Workflow/stage transition tables & failure policies
 │   ├── validation.py            # Hardened YAML, K8s naming, & Decimal resource normalization
 │   └── validator.py             # Multi-issue structured workflow validator
 ├── operator/
