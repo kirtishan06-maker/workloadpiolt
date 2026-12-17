@@ -29,7 +29,7 @@ from workloadpilot.domain.state_machine import (
     StageTerminationRequest,
     transition_stage_phase,
 )
-from workloadpilot.domain.validation import DomainValidationError
+from workloadpilot.domain.validation import DomainValidationError, ensure_utc_datetime
 
 Clock = Callable[[], datetime]
 RandomSource = Callable[[], float]
@@ -38,16 +38,6 @@ RandomSource = Callable[[], float]
 def utc_now() -> datetime:
     """Return the current timezone-aware UTC datetime."""
     return datetime.now(UTC)
-
-
-def ensure_utc_datetime(value: datetime, *, field_name: str = "datetime") -> datetime:
-    """Validate that a datetime is timezone-aware and normalize it to UTC."""
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise DomainValidationError(
-            f"{field_name} must be a timezone-aware UTC datetime",
-            code="NAIVE_DATETIME",
-        )
-    return value.astimezone(UTC)
 
 
 class DeadlineStatus(BaseModel):
@@ -380,6 +370,19 @@ def begin_stage_attempt(
     )
 
 
+def _require_valid_running_attempt(stage_status: StageStatus, *, caller: str) -> None:
+    """Ensure a stage is in Running phase with at least one started attempt."""
+    if stage_status.phase != StagePhase.RUNNING:
+        raise InvalidStateTransitionError(
+            f"{caller} requires Running phase, got {stage_status.phase.value}"
+        )
+    if stage_status.attempts < 1:
+        raise InvalidStateTransitionError(
+            f"{caller} requires Running stage with attempts >= 1, got {stage_status.attempts}",
+            code="INVALID_ATTEMPT_STATE",
+        )
+
+
 def complete_stage_attempt_succeeded(
     stage_status: StageStatus,
     *,
@@ -389,6 +392,7 @@ def complete_stage_attempt_succeeded(
     clock: Clock = utc_now,
 ) -> StageStatus:
     """Transition a Running stage to Succeeded while persisting attempt and stage completion."""
+    _require_valid_running_attempt(stage_status, caller="complete_stage_attempt_succeeded")
     transition_stage_phase(stage_status.phase, StagePhase.SUCCEEDED)
     now_utc = ensure_utc_datetime(now if now is not None else clock(), field_name="now")
     return stage_status.model_copy(
@@ -450,10 +454,7 @@ def evaluate_stage_failure(
     rng: RandomSource = random.random,
 ) -> RetryEvaluation:
     """Evaluate a failed Running attempt for bounded retry scheduling or terminal failure."""
-    if stage_status.phase != StagePhase.RUNNING:
-        raise InvalidStateTransitionError(
-            f"evaluate_stage_failure requires Running phase, got {stage_status.phase.value}"
-        )
+    _require_valid_running_attempt(stage_status, caller="evaluate_stage_failure")
 
     now_utc = ensure_utc_datetime(now if now is not None else clock(), field_name="now")
     policy = resolve_effective_retry_policy(stage, spec).policy

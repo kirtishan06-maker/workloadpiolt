@@ -1,6 +1,6 @@
 """Deterministic unit tests for workflow/stage state machines and failure policies."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -9,6 +9,7 @@ from workloadpilot.domain import (
     LEGAL_WORKFLOW_TRANSITIONS,
     TERMINAL_STAGE_PHASES,
     TERMINAL_WORKFLOW_PHASES,
+    DomainValidationError,
     FailurePolicy,
     InvalidStateTransitionError,
     StagePhase,
@@ -258,3 +259,39 @@ def test_derive_workflow_phase_pending_succeeded_suspended_and_terminal() -> Non
     no_fail = apply_failure_policy(dag, FailurePolicy.FAIL_FAST, {})
     assert no_fail.stop_scheduling is False
     assert no_fail.workflow_should_fail is False
+
+
+@pytest.mark.unit
+def test_apply_failure_policy_to_statuses_validates_and_normalizes_utc_now() -> None:
+    spec = WorkflowSpec(
+        failure_policy=FailurePolicy.FAIL_FAST,
+        stages=[
+            WorkflowStage(name="s1", image="alpine"),
+            WorkflowStage(name="s2", image="alpine"),
+        ],
+    )
+    dag = WorkflowDAG.from_stages(spec.stages)
+    statuses = {
+        "s1": StageStatus(phase=StagePhase.FAILED, attempts=1),
+        "s2": StageStatus(phase=StagePhase.PENDING),
+    }
+
+    with pytest.raises(DomainValidationError) as exc_info:
+        apply_failure_policy_to_statuses(
+            dag,
+            FailurePolicy.FAIL_FAST,
+            statuses,
+            now=datetime(2026, 12, 17, 12, 0),
+        )
+    assert exc_info.value.code == "NAIVE_DATETIME"
+
+    plus_two = timezone(timedelta(hours=2))
+    updated, _ = apply_failure_policy_to_statuses(
+        dag,
+        FailurePolicy.FAIL_FAST,
+        statuses,
+        now=datetime(2026, 12, 17, 14, 0, tzinfo=plus_two),
+    )
+    assert updated["s2"].finished_at == datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+    assert updated["s2"].finished_at is not None
+    assert updated["s2"].finished_at.tzinfo == UTC

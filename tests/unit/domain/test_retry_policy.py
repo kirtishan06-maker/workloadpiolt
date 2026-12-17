@@ -418,3 +418,23 @@ def test_attempt_duration_live_none_and_legacy_fallback() -> None:
     assert dl.exceeded is False
     assert dl.effective_deadline is None
     assert dl.remaining_seconds is None
+
+
+@pytest.mark.unit
+def test_running_stage_with_zero_attempts_rejected_by_completion_and_failure() -> None:
+    t0 = datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC)
+    stage = WorkflowStage(
+        name="s",
+        image="alpine",
+        retry_policy=RetryPolicy(max_retries=2),
+    )
+    spec = WorkflowSpec(stages=[stage])
+    inconsistent_running = StageStatus(phase=StagePhase.RUNNING, attempts=0)
+
+    with pytest.raises(InvalidStateTransitionError) as fail_exc:
+        evaluate_stage_failure(stage, spec, inconsistent_running, now=t0)
+    assert fail_exc.value.code == "INVALID_ATTEMPT_STATE"
+
+    with pytest.raises(InvalidStateTransitionError) as succ_exc:
+        complete_stage_attempt_succeeded(inconsistent_running, now=t0)
+    assert succ_exc.value.code == "INVALID_ATTEMPT_STATE"

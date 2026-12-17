@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Protocol
@@ -71,6 +72,16 @@ class DomainValidationError(ValueError):
     def __init__(self, message: str, *, code: str = "DOMAIN_VALIDATION_ERROR") -> None:
         super().__init__(message)
         self.code = code
+
+
+def ensure_utc_datetime(value: datetime, *, field_name: str = "datetime") -> datetime:
+    """Validate that a datetime is timezone-aware and normalize it to UTC."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise DomainValidationError(
+            f"{field_name} must be a timezone-aware UTC datetime",
+            code="NAIVE_DATETIME",
+        )
+    return value.astimezone(UTC)
 
 
 class ValidationSeverity(StrEnum):
@@ -575,6 +586,7 @@ __all__ = [
     "ValidationResult",
     "ValidationSeverity",
     "WorkflowValidationError",
+    "ensure_utc_datetime",
     "format_job_name",
     "normalize_resource_quantities",
     "normalize_stage_resources",

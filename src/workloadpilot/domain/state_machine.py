@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from workloadpilot.domain.dag import WorkflowDAG
 from workloadpilot.domain.enums import FailurePolicy, StagePhase, WorkflowPhase
 from workloadpilot.domain.models import StageStatus, WorkflowSpec
-from workloadpilot.domain.validation import DomainValidationError
+from workloadpilot.domain.validation import DomainValidationError, ensure_utc_datetime
 
 TERMINAL_WORKFLOW_PHASES: frozenset[WorkflowPhase] = frozenset(
     {
@@ -304,6 +304,7 @@ def apply_failure_policy_to_statuses(
     now: datetime,
 ) -> tuple[dict[str, StageStatus], FailurePolicyOutcome]:
     """Return updated stage statuses with eligible stages transitioned to Skipped."""
+    now_utc = ensure_utc_datetime(now, field_name="now")
     outcome = apply_failure_policy(dag, failure_policy, stage_statuses)
     updated: dict[str, StageStatus] = dict(stage_statuses)
     for stage_name, skip_reason in outcome.stages_to_skip.items():
@@ -313,7 +314,7 @@ def apply_failure_policy_to_statuses(
             update={
                 "phase": StagePhase.SKIPPED,
                 "reason": skip_reason,
-                "finished_at": current.finished_at if current.finished_at is not None else now,
+                "finished_at": current.finished_at if current.finished_at is not None else now_utc,
                 "next_retry_at": None,
             }
         )
