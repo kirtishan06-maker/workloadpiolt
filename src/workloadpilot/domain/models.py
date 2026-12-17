@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
@@ -14,7 +13,9 @@ from workloadpilot.domain.validation import (
     DomainValidationError,
     parse_cpu_millicores,
     parse_memory_bytes,
+    parse_workflow_yaml_dict,
     validate_dns_label,
+    validate_dns_subdomain,
     validate_env_var_name,
     validate_finite_multiplier,
     validate_image_reference,
@@ -233,7 +234,7 @@ class WorkflowMetadata(BaseModel):
     @field_validator("name")
     @classmethod
     def _validate_name(cls, value: str) -> str:
-        return validate_dns_label(value, field_name="metadata.name")
+        return validate_dns_subdomain(value, field_name="metadata.name")
 
     @field_validator("namespace")
     @classmethod
@@ -304,10 +305,8 @@ class BatchWorkflow(_StrictDomainModel):
 
     @classmethod
     def from_yaml(cls, raw_yaml: str) -> BatchWorkflow:
-        """Parse and validate a BatchWorkflow from a YAML string."""
-        loaded = yaml.safe_load(raw_yaml)
-        if not isinstance(loaded, dict):
-            raise DomainValidationError("BatchWorkflow YAML root must be a mapping")
+        """Parse and validate a BatchWorkflow from a single-document YAML string."""
+        loaded = parse_workflow_yaml_dict(raw_yaml)
         return cls.model_validate(loaded)
 
 
