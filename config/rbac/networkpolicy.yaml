@@ -1,0 +1,32 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workloadpilot-operator
+  namespace: workloadpilot-system
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: workloadpilot-operator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 9090
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443

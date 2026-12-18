@@ -12,7 +12,7 @@ import kopf
 from workloadpilot.config import WorkloadPilotSettings, get_settings
 from workloadpilot.kubernetes import OfficialKubernetesAdapter, load_kubernetes_api_client
 from workloadpilot.observability.logging import configure_logging, get_logger
-from workloadpilot.observability.metrics import OperatorMetrics
+from workloadpilot.observability.metrics import OperatorMetrics, start_metrics_server
 from workloadpilot.operator import handlers
 from workloadpilot.operator.coordination import (
     KubernetesLeaseCoordinator,
@@ -83,6 +83,13 @@ def run_operator(
         coordinator=coordinator,
         metrics=metrics,
     )
+    runtime = handlers.get_operator_runtime()
+    if resolved_settings.observability.metrics_enabled and not skip_kube_login:
+        runtime.metrics_server = start_metrics_server(
+            metrics,
+            host="0.0.0.0",
+            port=resolved_settings.observability.metrics_port,
+        )
 
     # Ensure handler decorators module is imported and bound to the global registry
     _ = handlers.on_create

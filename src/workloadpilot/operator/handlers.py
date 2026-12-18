@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -18,8 +19,12 @@ from workloadpilot.kubernetes import (
     OfficialKubernetesAdapter,
     is_retryable_k8s_error,
 )
+from workloadpilot.observability.events import (
+    EventRecorder,
+    KubernetesEventRecord,
+)
 from workloadpilot.observability.logging import configure_logging, get_logger, log_context
-from workloadpilot.observability.metrics import OperatorMetrics
+from workloadpilot.observability.metrics import MetricsServerHandle, OperatorMetrics
 from workloadpilot.operator.coordination import (
     ReconcilerLeaseProtocol,
     SingleActiveReconcilerGuard,
@@ -33,6 +38,18 @@ OPERATOR_FINALIZER = f"{API_GROUP}/finalizer"
 logger = get_logger("operator.handlers")
 
 
+class _KopfEventSink:
+    """Adapter forwarding sanitized KubernetesEventRecord objects to kopf.event."""
+
+    def emit(self, body: Mapping[str, Any], event: KubernetesEventRecord) -> None:
+        kopf.event(
+            cast(kopf.Body, body),
+            type=event.type,
+            reason=event.reason,
+            message=event.message,
+        )
+
+
 @dataclass(slots=True)
 class KopfOperatorRuntime:
     """Mutable runtime container holding operator dependencies for Kopf handlers."""
@@ -43,6 +60,7 @@ class KopfOperatorRuntime:
     reconciler: WorkflowReconciler | None = None
     coordinator: ReconcilerLeaseProtocol | None = None
     metrics: OperatorMetrics = field(default_factory=OperatorMetrics)
+    metrics_server: MetricsServerHandle | None = None
 
     def ensure_coordinator(self) -> ReconcilerLeaseProtocol:
         """Return configured coordinator or default single-active-reconciler guard."""
@@ -70,6 +88,9 @@ class KopfOperatorRuntime:
 
     def reset(self) -> None:
         """Reset runtime state (primarily for tests and graceful shutdown)."""
+        if self.metrics_server is not None:
+            self.metrics_server.stop()
+            self.metrics_server = None
         self.k8s_client = None
         self.reconciler = None
         self.coordinator = None
@@ -125,13 +146,15 @@ def apply_kopf_settings(
 
 
 def _emit_kopf_events(body: Mapping[str, Any], events: tuple[ReconcileEvent, ...]) -> None:
+    runtime = get_operator_runtime()
+    recorder = EventRecorder(
+        _KopfEventSink(),
+        reporting_component="workloadpilot-operator",
+        reporting_instance=os.environ.get("HOSTNAME") or "workloadpilot-operator",
+        metrics=runtime.metrics,
+    )
     for ev in events:
-        kopf.event(
-            cast(kopf.Body, body),
-            type=ev.type,
-            reason=ev.reason,
-            message=ev.message,
-        )
+        recorder.emit(body, event_type=ev.type, reason=ev.reason, message=ev.message)
 
 
 def _run_reconcile(
@@ -148,18 +171,30 @@ def _run_reconcile(
     reconciler = runtime.ensure_reconciler()
     wf_name = name or str((body.get("metadata") or {}).get("name") or "unknown")
     ns = namespace or str((body.get("metadata") or {}).get("namespace") or "default")
+    started = time.monotonic()
 
     try:
         with log_context(workflow_name=wf_name, namespace=ns, trigger=trigger):
             try:
                 result = reconciler.reconcile(body, trigger=trigger)
             except KubernetesAdapterError as exc:
+                runtime.metrics.observe_reconcile_duration(
+                    trigger=trigger,
+                    outcome="error",
+                    seconds=time.monotonic() - started,
+                )
                 runtime.health.record_reconcile_error(str(exc))
                 if is_retryable_k8s_error(exc):
                     delay = int(max(1.0, exc.retry_after_seconds or 5.0))
                     raise kopf.TemporaryError(str(exc), delay=delay) from exc
                 raise kopf.PermanentError(str(exc)) from exc
 
+            is_queued = bool(getattr(result, "queued", False))
+            runtime.metrics.observe_reconcile_duration(
+                trigger=trigger,
+                outcome="queued" if is_queued else "success",
+                seconds=time.monotonic() - started,
+            )
             runtime.health.record_reconcile_success()
             _emit_kopf_events(body, result.events)
 
@@ -241,6 +276,9 @@ def on_cleanup(**kwargs: Any) -> None:
         runtime.coordinator.release()
         runtime.health.set_leader_status(is_leader=False, mode=runtime.coordinator.mode)
         runtime.metrics.set_leader(False)
+    if runtime.metrics_server is not None:
+        runtime.metrics_server.stop()
+        runtime.metrics_server = None
     logger.info(
         "WorkloadPilot Kopf operator shutting down gracefully",
         extra={"in_flight_drained": drained},
