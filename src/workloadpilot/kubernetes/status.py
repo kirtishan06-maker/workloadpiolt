@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -10,6 +11,7 @@ from workloadpilot.domain import (
     TERMINAL_WORKFLOW_PHASES,
     BatchWorkflow,
     Clock,
+    RandomSource,
     RetryEvaluation,
     StagePhase,
     StageStatus,
@@ -88,6 +90,7 @@ def apply_job_observation_to_stage_status(
     retryable: bool = True,
     now: datetime | None = None,
     clock: Clock = utc_now,
+    rng: RandomSource = random.random,
 ) -> tuple[StageStatus, RetryEvaluation | None]:
     """Convert an observed Kubernetes Job state into a domain StageStatus update."""
     if stage_status.phase != StagePhase.RUNNING:
@@ -140,6 +143,7 @@ def apply_job_observation_to_stage_status(
         retryable=retryable,
         workflow_status=workflow_status,
         now=now_utc,
+        rng=rng,
     )
     return evaluation.updated_status, evaluation
 
@@ -170,7 +174,7 @@ def build_workflow_status(
     counts = summarize_workflow_counts(dag, stage_statuses)
 
     started_at: datetime | None = prior.started_at if prior is not None else None
-    if started_at is None and next_phase != WorkflowPhase.PENDING:
+    if started_at is None and next_phase not in {WorkflowPhase.PENDING, WorkflowPhase.SUSPENDED}:
         started_at = now_utc
 
     finished_at: datetime | None = prior.finished_at if prior is not None else None
