@@ -11,10 +11,11 @@ A Python-first, Kubernetes-native batch workflow orchestration platform.
 - **M2 — CRD & Schema:** Implemented (`main` @ `27021c5`)
 - **M3 — Domain Validation:** Implemented (`main` @ `51307fc`)
 - **M4 — DAG Engine:** Implemented (`main` @ `ac85c10`)
-- **M5 — State Machine & Retry:** Implemented on `milestone/m05-state-machine-retry`
-- **Next:** M6 — Kubernetes Adapter and Job Builder
+- **M5 — State Machine & Retry:** Implemented (`main` @ `b09f501`)
+- **M6 — Kubernetes Adapter & Job Builder:** Implemented on `milestone/m06-kubernetes-adapter`
+- **Next:** M7 — Kopf Operator
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md), and [docs/M05-STATE-MACHINE-RETRY.md](docs/M05-STATE-MACHINE-RETRY.md) for details.
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md), [docs/M05-STATE-MACHINE-RETRY.md](docs/M05-STATE-MACHINE-RETRY.md), and [docs/M06-KUBERNETES-ADAPTER.md](docs/M06-KUBERNETES-ADAPTER.md) for details.
 
 ## Package & Repository Layout
 
@@ -36,7 +37,11 @@ src/workloadpilot/
 │   └── validator.py             # Multi-issue structured workflow validator
 ├── operator/
 │   └── settings.py              # Kopf operator settings
-├── kubernetes/                  # Kubernetes adapters & Job builder (M6)
+├── kubernetes/
+│   ├── client.py                # KubernetesClientPort, OfficialKubernetesAdapter, error mapping
+│   ├── job_builder.py           # Deterministic security-hardened V1Job builder & validator
+│   ├── observers.py             # V1Job and V1Pod termination observers
+│   └── status.py                # CR status subresource & Job observation converters
 ├── api/                         # FastAPI backend (M10)
 └── observability/
     └── logging.py               # Structured JSON/console logging with secret redaction

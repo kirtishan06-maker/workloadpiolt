@@ -5,7 +5,7 @@
 **Auditor:** Principal Architect / Engineering Agent  
 **Repository Path:** `c:\Users\KIRTISHAN\workloadpiolt`  
 **Remote Origin:** `https://github.com/kirtishan06-maker/workloadpiolt.git`  
-**Current Milestone:** M05 — State Machine and Retry
+**Current Milestone:** M06 — Kubernetes Adapter and Job Builder
 
 ---
 
@@ -45,8 +45,8 @@ Because there are **no Go files or Kubebuilder artifacts** in the repository, no
 | **M2** | CRD and Schema | **IMPLEMENTED** | `BatchWorkflow` (`workflows.workloadpilot.dev/v1alpha1`) Pydantic v2 models, structural OpenAPI v3 CRD (`config/crd/batchworkflows.yaml`), 3 example YAML workflows, docs, and unit tests (`27021c5` on `main`). |
 | **M3** | Domain Validation | **IMPLEMENTED** | Hardened duplicate-key-safe YAML ingestion, per-resource Kubernetes naming & attempt-suffixed Job name validation, Decimal resource normalization, explicit bounded policy inheritance (`policies.py`), and multi-issue structured validation (`validator.py`) (`51307fc` on `main`). |
 | **M4** | DAG Engine | **IMPLEMENTED** | Immutable pure-Python `WorkflowDAG` (`dag.py`), `O(V + E)` deterministic FIFO Kahn topological sort, execution levels, iterative cycle reconstruction, ancestors/descendants, basic readiness (`completed` + `pending`), and `validate_workflow()` cycle integration (`ac85c10` on `main`). |
-| **M5** | State Machine and Retry | **IMPLEMENTED** | Workflow/stage state machines (`state_machine.py`), `FailFast`/`ContinueIndependent` failure policies with termination requests, controlled `begin_stage_attempt()`, bounded exponential backoff with deterministic jitter, UTC deadlines, and restart-safe `StageStatus`/CRD timestamps (`attemptStartedAt`, `attemptFinishedAt`, `nextRetryAt`) on `milestone/m05-state-machine-retry`. |
-| **M6** | Kubernetes Adapter and Job Builder | **MISSING** | No Kubernetes client adapters, Job builder, or Pod security defaults exist. |
+| **M5** | State Machine and Retry | **IMPLEMENTED** | Workflow/stage state machines (`state_machine.py`), `FailFast`/`ContinueIndependent` failure policies with termination requests, controlled `begin_stage_attempt()`, bounded exponential backoff with deterministic jitter, UTC deadlines, and restart-safe `StageStatus`/CRD timestamps (`attemptStartedAt`, `attemptFinishedAt`, `nextRetryAt`) (`b09f501` on `main`). |
+| **M6** | Kubernetes Adapter and Job Builder | **IMPLEMENTED** | Official Kubernetes Python client adapter (`client.py`) with `KubernetesClientPort` and retryable/non-retryable error classification, deterministic security-hardened `V1Job` builder (`job_builder.py`), Job/Pod observers (`observers.py`), status conversion helpers (`status.py`), docs, and mocked unit tests on `milestone/m06-kubernetes-adapter`. |
 | **M7** | Kopf Operator | **MISSING** | No Kopf operator handlers, reconciler, or CR-to-Job execution flow exists. |
 | **M8** | Reliability | **MISSING** | No concurrency limits, restart recovery, suspend/resume, cleanup, or conflict handling exists. |
 | **M9** | Security and Observability | **MISSING** | No least-privilege RBAC, Secret redaction, Kubernetes Events, or Prometheus metrics exist. |
@@ -87,9 +87,9 @@ Verified directly on the host machine during M0:
 
 ## 5. Git & Next-Step Readiness
 
-1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, **M2 (`27021c5`)**, **M3 (`51307fc`)**, and **M4 (`ac85c10`)** are merged and pushed on `origin/main`.
-2. **M5 — State Machine and Retry** is implemented on `milestone/m05-state-machine-retry` (awaiting user review/approval before pushing or merging).
-3. **Next Milestone:** **M6 — Kubernetes Adapter and Job Builder** (pending approval).
+1. **M0 (`2c7648c`)**, **M1 (`19e188f`)**, **M2 (`27021c5`)**, **M3 (`51307fc`)**, **M4 (`ac85c10`)**, and **M5 (`b09f501`)** are merged and pushed on `origin/main`.
+2. **M6 — Kubernetes Adapter and Job Builder** is implemented on `milestone/m06-kubernetes-adapter` (awaiting user review/approval before committing/pushing/merging).
+3. **Next Milestone:** **M7 — Kopf Operator** (pending approval).
 
 ---
 
@@ -215,3 +215,27 @@ Verified directly on the host machine during M0:
 
 ### Known Limitations
 - Same host constraint as M02–M04: `docker`, `kubectl`, and `kind` are absent on `PATH`.
+
+---
+
+## 11. Milestone Log — M06 (Kubernetes Adapter & Job Builder)
+
+### What Was Implemented
+- **Deterministic Security-Hardened Job Builder (`src/workloadpilot/kubernetes/job_builder.py`):** `build_stage_job`, `build_stage_job_by_name`, `validate_job_spec`, `redact_job_for_logging`, and `JobBuilderConfig`. Maps container command/args/env/workingDir/imagePullPolicy, merges partial resource requests/limits safely, attaches `OwnerReference` and standard WorkloadPilot labels/annotations, enforces non-root Pod/container security contexts, `allow_privilege_escalation=False`, `capabilities.drop=["ALL"]`, `seccomp_profile=RuntimeDefault|Localhost`, `automount_service_account_token=False`, `backoff_limit=0`, and rejects plaintext sensitive env values or sensitive annotation keys.
+- **Official Kubernetes Python Client Adapter (`src/workloadpilot/kubernetes/client.py`):** `KubernetesClientPort` protocol, `OfficialKubernetesAdapter` (`create_job`, `get_job`, `list_workflow_jobs`, `delete_job`, `get_workflow`, `list_workflows`, `patch_workflow_status`, `list_job_pods`), `load_kubernetes_api_client`, and retryable vs non-retryable error hierarchy (`KubernetesConflictError`, `KubernetesTransientError`, `KubernetesNotFoundError`, `KubernetesPermissionError`, `KubernetesValidationError`, `is_retryable_k8s_error`).
+- **Job & Pod Observers (`src/workloadpilot/kubernetes/observers.py`):** `observe_job`, `observe_pod_termination`, and `select_latest_pod_termination` with UTC timestamp normalization and Bearer token redaction.
+- **Status Conversion (`src/workloadpilot/kubernetes/status.py`):** `initialize_workflow_status`, `apply_job_observation_to_stage_status`, `build_workflow_status`, `build_workflow_status_patch`, `parse_workflow_status`, and `parse_batch_workflow`.
+- **Documentation:** Added `docs/M06-KUBERNETES-ADAPTER.md` and updated `README.md`.
+
+### Architectural Decisions
+- Preserved clean boundary isolation: `src/workloadpilot/domain/` has zero `kubernetes` or `kopf` imports, and `src/workloadpilot/kubernetes/` has zero `kopf` imports.
+- All M06 tests run against mocked `BatchV1Api`, `CustomObjectsApi`, and `CoreV1Api` clients; no live cluster is required or claimed.
+
+### Tests & Checks Executed (M06)
+- `.\.venv\Scripts\pytest.exe --cov=workloadpilot --cov-report=term-missing` → **241 passed**, **96% total branch coverage**.
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!**
+- `.\.venv\Scripts\ruff.exe format --check .` → **50 files already formatted**.
+- `.\.venv\Scripts\mypy.exe src/workloadpilot` and `.\.venv\Scripts\mypy.exe src tests` → **Success: no issues found**.
+
+### Known Limitations
+- `docker`, `kubectl`, and `kind` remain absent on `PATH`, so live Kubernetes cluster submission was not executed; all M06 tests use mocked official Kubernetes client responses.
