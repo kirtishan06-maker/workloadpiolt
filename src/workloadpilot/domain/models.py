@@ -304,6 +304,17 @@ class StageStatus(_StrictDomainModel):
         return self
 
 
+class StatusCondition(_StrictDomainModel):
+    """Kubernetes-style status condition for a BatchWorkflow."""
+
+    type: str = Field(..., min_length=1)
+    status: Literal["True", "False", "Unknown"]
+    reason: str | None = None
+    message: str | None = None
+    last_transition_time: datetime | None = None
+    observed_generation: int | None = Field(default=None, ge=0)
+
+
 class WorkflowStatus(_StrictDomainModel):
     """Observed overall execution status for a BatchWorkflow."""
 
@@ -316,6 +327,7 @@ class WorkflowStatus(_StrictDomainModel):
     succeeded_stages: int = Field(default=0, ge=0)
     failed_stages: int = Field(default=0, ge=0)
     stages: dict[str, StageStatus] = Field(default_factory=dict)
+    conditions: list[StatusCondition] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _validate_timestamps(self) -> WorkflowStatus:
@@ -360,6 +372,7 @@ __all__ = [
     "ResourceRequirements",
     "RetryPolicy",
     "StageStatus",
+    "StatusCondition",
     "WorkflowMetadata",
     "WorkflowSpec",
     "WorkflowStage",

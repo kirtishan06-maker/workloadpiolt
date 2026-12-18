@@ -30,3 +30,6 @@ rules:
   - apiGroups: ["zalando.org"]
     resources: ["clusterkopfpeerings", "kopfpeerings"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update", "patch"]

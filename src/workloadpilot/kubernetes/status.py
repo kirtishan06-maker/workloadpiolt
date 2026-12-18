@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from workloadpilot.domain import (
+    TERMINAL_STAGE_PHASES,
     TERMINAL_WORKFLOW_PHASES,
     BatchWorkflow,
     Clock,
@@ -15,6 +16,7 @@ from workloadpilot.domain import (
     RetryEvaluation,
     StagePhase,
     StageStatus,
+    StatusCondition,
     WorkflowDAG,
     WorkflowPhase,
     WorkflowStage,
@@ -34,11 +36,184 @@ from workloadpilot.kubernetes.observers import (
 from workloadpilot.observability.logging import sanitize_message
 
 
-def build_workflow_status_patch(status: WorkflowStatus) -> dict[str, Any]:
+def build_workflow_status_patch(
+    status: WorkflowStatus,
+    *,
+    resource_version: str | None = None,
+) -> dict[str, Any]:
     """Serialize a domain WorkflowStatus into a Kubernetes `.status` merge-patch body."""
-    return {
-        "status": status.model_dump(by_alias=True, exclude_none=True, mode="json"),
-    }
+    status_dict = status.model_dump(by_alias=True, exclude_none=True, mode="json")
+    if not status.conditions:
+        status_dict.pop("conditions", None)
+    patch: dict[str, Any] = {"status": status_dict}
+    if resource_version is not None and resource_version.strip():
+        patch["metadata"] = {"resourceVersion": resource_version.strip()}
+    return patch
+
+
+def merge_status_conditions(
+    existing: Sequence[StatusCondition],
+    updates: Sequence[StatusCondition],
+    *,
+    observed_generation: int | None = None,
+    now: datetime | None = None,
+) -> list[StatusCondition]:
+    """Merge status conditions preserving lastTransitionTime when status is unchanged."""
+    now_utc = ensure_utc_datetime(now if now is not None else utc_now(), field_name="now")
+    merged: dict[str, StatusCondition] = {cond.type: cond for cond in existing}
+    order: list[str] = [cond.type for cond in existing]
+
+    for cond in updates:
+        prior = merged.get(cond.type)
+        if prior is None:
+            order.append(cond.type)
+            last_transition = cond.last_transition_time or now_utc
+        elif prior.status == cond.status:
+            last_transition = prior.last_transition_time or cond.last_transition_time or now_utc
+        else:
+            last_transition = cond.last_transition_time or now_utc
+        merged[cond.type] = cond.model_copy(
+            update={
+                "last_transition_time": last_transition,
+                "observed_generation": (
+                    cond.observed_generation
+                    if cond.observed_generation is not None
+                    else observed_generation
+                ),
+                "message": sanitize_message(cond.message) if cond.message is not None else None,
+            }
+        )
+    return [merged[key] for key in order]
+
+
+def make_condition(
+    condition_type: str,
+    status: Literal["True", "False", "Unknown"],
+    *,
+    reason: str | None = None,
+    message: str | None = None,
+    observed_generation: int | None = None,
+    now: datetime | None = None,
+) -> StatusCondition:
+    """Create a sanitized StatusCondition helper object."""
+    now_utc = ensure_utc_datetime(now if now is not None else utc_now(), field_name="now")
+    return StatusCondition(
+        type=condition_type,
+        status=status,
+        reason=reason,
+        message=sanitize_message(message) if message is not None else None,
+        last_transition_time=now_utc,
+        observed_generation=observed_generation,
+    )
+
+
+def _merge_stage_status(latest: StageStatus, desired: StageStatus) -> StageStatus:
+    """Merge two StageStatus snapshots without losing attempts or historical timestamps."""
+    if latest.phase in TERMINAL_STAGE_PHASES and desired.phase not in TERMINAL_STAGE_PHASES:
+        # Never regress a terminal stage back to a non-terminal phase during a conflict merge.
+        return latest
+    if desired.attempts < latest.attempts:
+        return latest
+    started_candidates = [t for t in (latest.started_at, desired.started_at) if t is not None]
+    started_at = min(started_candidates) if started_candidates else None
+    finished_at = desired.finished_at or latest.finished_at
+    if desired.phase not in TERMINAL_STAGE_PHASES:
+        finished_at = None
+    attempt_started_at = desired.attempt_started_at or latest.attempt_started_at
+    attempt_finished_at = (
+        desired.attempt_finished_at
+        if desired.attempts > latest.attempts or desired.attempt_finished_at is not None
+        else latest.attempt_finished_at
+    )
+    if (
+        started_at is not None
+        and attempt_started_at is not None
+        and attempt_started_at < started_at
+    ):
+        attempt_started_at = started_at
+    if (
+        attempt_started_at is not None
+        and attempt_finished_at is not None
+        and attempt_finished_at < attempt_started_at
+    ):
+        attempt_finished_at = None
+    if (
+        finished_at is not None
+        and attempt_started_at is not None
+        and finished_at < attempt_started_at
+    ):
+        finished_at = attempt_started_at
+    return desired.model_copy(
+        update={
+            "attempts": max(latest.attempts, desired.attempts),
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "attempt_started_at": attempt_started_at,
+            "attempt_finished_at": attempt_finished_at,
+        }
+    )
+
+
+def merge_workflow_statuses(
+    latest: WorkflowStatus,
+    desired: WorkflowStatus,
+    *,
+    observed_generation: int | None = None,
+    now: datetime | None = None,
+) -> WorkflowStatus:
+    """Conflict-safe merge of persisted latest status with newly computed desired status."""
+    gen_candidates = [
+        g
+        for g in (latest.observed_generation, desired.observed_generation, observed_generation)
+        if g is not None
+    ]
+    merged_gen = max(gen_candidates) if gen_candidates else None
+
+    started_candidates = [t for t in (latest.started_at, desired.started_at) if t is not None]
+    started_at = min(started_candidates) if started_candidates else None
+
+    merged_conditions = merge_status_conditions(
+        latest.conditions,
+        desired.conditions,
+        observed_generation=merged_gen,
+        now=now,
+    )
+
+    if latest.phase in TERMINAL_WORKFLOW_PHASES:
+        # Never overwrite an already-terminal workflow with a non-terminal status.
+        return latest.model_copy(
+            update={
+                "observed_generation": merged_gen,
+                "started_at": started_at,
+                "conditions": merged_conditions,
+            }
+        )
+
+    merged_stages: dict[str, StageStatus] = {}
+    stage_names = list(dict.fromkeys([*latest.stages.keys(), *desired.stages.keys()]))
+    for name in stage_names:
+        if name in latest.stages and name in desired.stages:
+            merged_stages[name] = _merge_stage_status(latest.stages[name], desired.stages[name])
+        elif name in desired.stages:
+            merged_stages[name] = desired.stages[name]
+        else:
+            merged_stages[name] = latest.stages[name]
+
+    finished_at = desired.finished_at or latest.finished_at
+    if desired.phase not in TERMINAL_WORKFLOW_PHASES:
+        finished_at = None
+    if started_at is not None and finished_at is not None and finished_at < started_at:
+        finished_at = started_at
+
+    return desired.model_copy(
+        update={
+            "observed_generation": merged_gen,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "stages": merged_stages,
+            "conditions": merged_conditions,
+        }
+    )
 
 
 def parse_workflow_status(raw_workflow: Mapping[str, Any]) -> WorkflowStatus | None:
@@ -156,6 +331,7 @@ def build_workflow_status(
     current_status: WorkflowStatus | None = None,
     deadline_exceeded: bool = False,
     message: str | None = None,
+    conditions: Sequence[StatusCondition] | None = None,
     now: datetime | None = None,
     clock: Clock = utc_now,
 ) -> WorkflowStatus:
@@ -193,6 +369,13 @@ def build_workflow_status(
         else (prior.message if prior is not None else None)
     )
 
+    resolved_conditions = merge_status_conditions(
+        prior.conditions if prior is not None else (),
+        conditions if conditions is not None else (),
+        observed_generation=workflow.metadata.generation,
+        now=now_utc,
+    )
+
     return WorkflowStatus(
         phase=next_phase,
         observed_generation=workflow.metadata.generation,
@@ -203,6 +386,7 @@ def build_workflow_status(
         succeeded_stages=counts.succeeded_stages,
         failed_stages=counts.failed_stages,
         stages=normalized_stages,
+        conditions=resolved_conditions,
     )
 
 
@@ -211,6 +395,9 @@ __all__ = [
     "build_workflow_status",
     "build_workflow_status_patch",
     "initialize_workflow_status",
+    "make_condition",
+    "merge_status_conditions",
+    "merge_workflow_statuses",
     "parse_batch_workflow",
     "parse_workflow_status",
 ]

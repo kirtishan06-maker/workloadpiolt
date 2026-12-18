@@ -296,3 +296,31 @@ spec:
                       lastExitCode:
                         type: integer
                         minimum: 0
+                conditions:
+                  type: array
+                  description: Standard Kubernetes-style conditions describing workflow state.
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                    properties:
+                      type:
+                        type: string
+                        minLength: 1
+                      status:
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - "Unknown"
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        minimum: 0
