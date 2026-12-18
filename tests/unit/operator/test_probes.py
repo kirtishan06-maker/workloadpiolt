@@ -16,8 +16,15 @@ def test_initial_state_is_not_alive_or_ready() -> None:
         "ready": False,
         "started": False,
         "shuttingDown": False,
+        "recoveryCompleted": False,
+        "leader": True,
+        "coordinationMode": "standalone",
+        "inFlightReconciles": 0,
+        "runningWorkflows": 0,
+        "queuedWorkflows": 0,
         "reconcileCount": 0,
         "lastReconcileAt": None,
+        "lastRecoveryAt": None,
         "lastError": None,
     }
 

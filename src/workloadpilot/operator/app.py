@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 from typing import Any
 
@@ -11,7 +12,13 @@ import kopf
 from workloadpilot.config import WorkloadPilotSettings, get_settings
 from workloadpilot.kubernetes import OfficialKubernetesAdapter, load_kubernetes_api_client
 from workloadpilot.observability.logging import configure_logging, get_logger
+from workloadpilot.observability.metrics import OperatorMetrics
 from workloadpilot.operator import handlers
+from workloadpilot.operator.coordination import (
+    KubernetesLeaseCoordinator,
+    ReconcilerLeaseProtocol,
+    SingleActiveReconcilerGuard,
+)
 from workloadpilot.operator.handlers import apply_kopf_settings, configure_operator_runtime
 
 logger = get_logger("operator.app")
@@ -46,8 +53,36 @@ def run_operator(
             kubeconfig_path=resolved_settings.kubeconfig_path,
         )
 
-    adapter = OfficialKubernetesAdapter(api_client=api_client)
-    configure_operator_runtime(settings=resolved_settings, k8s_client=adapter)
+    metrics = OperatorMetrics()
+    adapter = OfficialKubernetesAdapter(
+        api_client=api_client,
+        on_retry=lambda op, reason, _attempt, _delay: metrics.record_api_retry(
+            operation=op, reason=reason
+        ),
+    )
+    holder_id = os.environ.get("HOSTNAME") or f"pid-{os.getpid()}"
+    lease_namespace = (
+        resolved_settings.operator.namespace
+        or os.environ.get("POD_NAMESPACE")
+        or "workloadpilot-system"
+    )
+    coordinator: ReconcilerLeaseProtocol
+    if resolved_settings.operator.leader_election_enabled and not skip_kube_login:
+        coordinator = KubernetesLeaseCoordinator(
+            lease_name=resolved_settings.operator.peering_name,
+            namespace=lease_namespace,
+            holder_id=holder_id,
+            api_client=api_client,
+        )
+    else:
+        coordinator = SingleActiveReconcilerGuard(holder_id=holder_id)
+
+    configure_operator_runtime(
+        settings=resolved_settings,
+        k8s_client=adapter,
+        coordinator=coordinator,
+        metrics=metrics,
+    )
 
     # Ensure handler decorators module is imported and bound to the global registry
     _ = handlers.on_create

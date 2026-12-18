@@ -27,6 +27,17 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "ReconcileEvent": ("reconciler", "ReconcileEvent"),
     "ReconcileResult": ("reconciler", "ReconcileResult"),
     "WorkflowReconciler": ("reconciler", "WorkflowReconciler"),
+    "KubernetesLeaseCoordinator": ("coordination", "KubernetesLeaseCoordinator"),
+    "ReconcilerLeaseProtocol": ("coordination", "ReconcilerLeaseProtocol"),
+    "SingleActiveReconcilerGuard": ("coordination", "SingleActiveReconcilerGuard"),
+    "JobDiscoveryReport": ("recovery", "JobDiscoveryReport"),
+    "JobOwnershipResult": ("recovery", "JobOwnershipResult"),
+    "StaleStateRepair": ("recovery", "StaleStateRepair"),
+    "discover_workflow_jobs": ("recovery", "discover_workflow_jobs"),
+    "repair_stale_stage_status": ("recovery", "repair_stale_stage_status"),
+    "repair_workflow_started_at": ("recovery", "repair_workflow_started_at"),
+    "verify_job_ownership": ("recovery", "verify_job_ownership"),
+    "OperatorMetrics": ("workloadpilot.observability.metrics", "OperatorMetrics"),
     "OperatorSettings": ("settings", "OperatorSettings"),
 }
 
@@ -39,7 +50,8 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
     module_name, attribute_name = _EXPORTS[name]
-    module = import_module(f".{module_name}", __name__)
+    target = module_name if module_name.startswith("workloadpilot.") else f".{module_name}"
+    module = import_module(target, None if module_name.startswith("workloadpilot.") else __name__)
     value = getattr(module, attribute_name)
     globals()[name] = value
     return value

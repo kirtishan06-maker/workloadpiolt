@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -9,7 +10,7 @@ from typing import Any, cast
 import kopf
 
 from workloadpilot.config import WorkloadPilotSettings, get_settings
-from workloadpilot.domain import API_GROUP, API_VERSION
+from workloadpilot.domain import API_GROUP, API_VERSION, TERMINAL_WORKFLOW_PHASES
 from workloadpilot.kubernetes import (
     LABEL_MANAGED_BY,
     KubernetesAdapterError,
@@ -18,6 +19,11 @@ from workloadpilot.kubernetes import (
     is_retryable_k8s_error,
 )
 from workloadpilot.observability.logging import configure_logging, get_logger, log_context
+from workloadpilot.observability.metrics import OperatorMetrics
+from workloadpilot.operator.coordination import (
+    ReconcilerLeaseProtocol,
+    SingleActiveReconcilerGuard,
+)
 from workloadpilot.operator.probes import OperatorHealthState
 from workloadpilot.operator.reconciler import ReconcileEvent, ReconcileResult, WorkflowReconciler
 
@@ -35,15 +41,30 @@ class KopfOperatorRuntime:
     health: OperatorHealthState = field(default_factory=OperatorHealthState)
     k8s_client: KubernetesClientPort | None = None
     reconciler: WorkflowReconciler | None = None
+    coordinator: ReconcilerLeaseProtocol | None = None
+    metrics: OperatorMetrics = field(default_factory=OperatorMetrics)
+
+    def ensure_coordinator(self) -> ReconcilerLeaseProtocol:
+        """Return configured coordinator or default single-active-reconciler guard."""
+        if self.coordinator is None:
+            holder_id = os.environ.get("HOSTNAME") or f"pid-{os.getpid()}"
+            self.coordinator = SingleActiveReconcilerGuard(holder_id=holder_id)
+        return self.coordinator
 
     def ensure_reconciler(self) -> WorkflowReconciler:
         """Lazily initialize the Kubernetes adapter and WorkflowReconciler."""
         if self.reconciler is None:
             if self.k8s_client is None:
-                self.k8s_client = OfficialKubernetesAdapter()
+                self.k8s_client = OfficialKubernetesAdapter(
+                    on_retry=lambda op, reason, _attempt, _delay: self.metrics.record_api_retry(
+                        operation=op, reason=reason
+                    ),
+                )
             self.reconciler = WorkflowReconciler(
                 self.k8s_client,
                 operator_settings=self.settings.operator,
+                coordinator=self.coordinator,
+                metrics=self.metrics,
             )
         return self.reconciler
 
@@ -51,7 +72,9 @@ class KopfOperatorRuntime:
         """Reset runtime state (primarily for tests and graceful shutdown)."""
         self.k8s_client = None
         self.reconciler = None
+        self.coordinator = None
         self.health = OperatorHealthState()
+        self.metrics = OperatorMetrics()
 
 
 _RUNTIME = KopfOperatorRuntime()
@@ -68,6 +91,8 @@ def configure_operator_runtime(
     k8s_client: KubernetesClientPort | None = None,
     reconciler: WorkflowReconciler | None = None,
     health: OperatorHealthState | None = None,
+    coordinator: ReconcilerLeaseProtocol | None = None,
+    metrics: OperatorMetrics | None = None,
 ) -> KopfOperatorRuntime:
     """Configure the active operator runtime (used by startup and tests)."""
     if settings is not None:
@@ -76,9 +101,13 @@ def configure_operator_runtime(
         _RUNTIME.health = health
     if k8s_client is not None:
         _RUNTIME.k8s_client = k8s_client
+    if coordinator is not None:
+        _RUNTIME.coordinator = coordinator
+    if metrics is not None:
+        _RUNTIME.metrics = metrics
     if reconciler is not None:
         _RUNTIME.reconciler = reconciler
-    elif k8s_client is not None or settings is not None:
+    elif k8s_client is not None or settings is not None or coordinator is not None:
         _RUNTIME.reconciler = None
     return _RUNTIME
 
@@ -113,27 +142,46 @@ def _run_reconcile(
     trigger: str,
 ) -> ReconcileResult:
     runtime = get_operator_runtime()
+    if not runtime.health.begin_reconcile():
+        raise kopf.TemporaryError("Operator is shutting down; deferring reconciliation", delay=5)
+
     reconciler = runtime.ensure_reconciler()
     wf_name = name or str((body.get("metadata") or {}).get("name") or "unknown")
     ns = namespace or str((body.get("metadata") or {}).get("namespace") or "default")
 
-    with log_context(workflow_name=wf_name, namespace=ns, trigger=trigger):
-        try:
-            result = reconciler.reconcile(body, trigger=trigger)
-        except KubernetesAdapterError as exc:
-            runtime.health.record_reconcile_error(str(exc))
-            if is_retryable_k8s_error(exc):
-                raise kopf.TemporaryError(str(exc), delay=5) from exc
-            raise kopf.PermanentError(str(exc)) from exc
+    try:
+        with log_context(workflow_name=wf_name, namespace=ns, trigger=trigger):
+            try:
+                result = reconciler.reconcile(body, trigger=trigger)
+            except KubernetesAdapterError as exc:
+                runtime.health.record_reconcile_error(str(exc))
+                if is_retryable_k8s_error(exc):
+                    delay = int(max(1.0, exc.retry_after_seconds or 5.0))
+                    raise kopf.TemporaryError(str(exc), delay=delay) from exc
+                raise kopf.PermanentError(str(exc)) from exc
 
-        runtime.health.record_reconcile_success()
-        _emit_kopf_events(body, result.events)
-        return result
+            runtime.health.record_reconcile_success()
+            _emit_kopf_events(body, result.events)
+
+            phase_value = result.workflow_status.phase.value
+            if phase_value in {p.value for p in TERMINAL_WORKFLOW_PHASES} or (
+                phase_value == "Suspended"
+            ):
+                try:
+                    reconciler.admit_queued_workflows()
+                except KubernetesAdapterError as exc:
+                    logger.warning(
+                        "Failed admitting queued workflows after capacity release",
+                        extra={"error": str(exc)},
+                    )
+            return result
+    finally:
+        runtime.health.end_reconcile()
 
 
 @kopf.on.startup()
 def on_startup(settings: kopf.OperatorSettings, **kwargs: Any) -> None:
-    """Initialize structured logging, Kopf settings, adapter, and readiness probe."""
+    """Initialize structured logging, coordination, startup recovery, and readiness probe."""
     _ = kwargs
     runtime = get_operator_runtime()
     configure_logging(
@@ -141,13 +189,42 @@ def on_startup(settings: kopf.OperatorSettings, **kwargs: Any) -> None:
         log_format=runtime.settings.observability.log_format,
     )
     apply_kopf_settings(settings, runtime.settings)
-    runtime.ensure_reconciler()
+
+    coordinator = runtime.ensure_coordinator()
+    acquired = coordinator.acquire()
+    runtime.health.set_leader_status(is_leader=acquired, mode=coordinator.mode)
+    runtime.metrics.set_leader(acquired)
+
+    reconciler = runtime.ensure_reconciler()
+    runtime.health.mark_started(ready=False)
+
+    if acquired and runtime.k8s_client is not None:
+        try:
+            recovered = reconciler.recover_all_workflows()
+            runtime.health.mark_recovery_completed()
+            runtime.metrics.set_recovery_completed(True)
+            logger.info(
+                "Startup recovery sweep completed",
+                extra={"recovered_workflows": len(recovered), "coordination": coordinator.mode},
+            )
+        except KubernetesAdapterError as exc:
+            runtime.health.record_reconcile_error(str(exc))
+            logger.warning(
+                "Startup recovery sweep encountered transient error; timer will retry",
+                extra={"error": str(exc)},
+            )
+    else:
+        runtime.health.mark_recovery_completed()
+        runtime.metrics.set_recovery_completed(True)
+
     runtime.health.mark_started(ready=True)
     logger.info(
         "WorkloadPilot Kopf operator started",
         extra={
             "namespace": runtime.settings.operator.namespace or "*",
             "leader_election": runtime.settings.operator.leader_election_enabled,
+            "coordination_mode": coordinator.mode,
+            "is_leader": acquired,
             "reconcile_interval_seconds": runtime.settings.operator.reconcile_interval_seconds,
         },
     )
@@ -155,11 +232,19 @@ def on_startup(settings: kopf.OperatorSettings, **kwargs: Any) -> None:
 
 @kopf.on.cleanup()
 def on_cleanup(**kwargs: Any) -> None:
-    """Mark operator shutting down cleanly on termination signals."""
+    """Drain in-flight reconciliations and release coordination lease on shutdown."""
     _ = kwargs
     runtime = get_operator_runtime()
     runtime.health.mark_shutting_down()
-    logger.info("WorkloadPilot Kopf operator shutting down gracefully")
+    drained = runtime.health.wait_for_in_flight(timeout_seconds=10.0)
+    if runtime.coordinator is not None:
+        runtime.coordinator.release()
+        runtime.health.set_leader_status(is_leader=False, mode=runtime.coordinator.mode)
+        runtime.metrics.set_leader(False)
+    logger.info(
+        "WorkloadPilot Kopf operator shutting down gracefully",
+        extra={"in_flight_drained": drained},
+    )
 
 
 @kopf.on.probe(id="healthz")
@@ -235,7 +320,8 @@ def on_delete(
         except KubernetesAdapterError as exc:
             runtime.health.record_reconcile_error(str(exc))
             if is_retryable_k8s_error(exc):
-                raise kopf.TemporaryError(str(exc), delay=5) from exc
+                delay = int(max(1.0, exc.retry_after_seconds or 5.0))
+                raise kopf.TemporaryError(str(exc), delay=delay) from exc
             raise kopf.PermanentError(str(exc)) from exc
     return {"deletedJobs": list(deleted)}
 
@@ -269,19 +355,24 @@ def on_job_event(
     """Reactively reconcile parent BatchWorkflow when a managed Job updates."""
     _ = kwargs
     runtime = get_operator_runtime()
+    if not runtime.health.begin_reconcile():
+        return
     reconciler = runtime.ensure_reconciler()
     job_name = name or str((body.get("metadata") or {}).get("name") or "unknown")
     ns = namespace or str((body.get("metadata") or {}).get("namespace") or "default")
 
-    with log_context(job_name=job_name, namespace=ns, trigger="job-event"):
-        try:
-            result = reconciler.handle_child_job_event(body)
-        except KubernetesAdapterError as exc:
-            runtime.health.record_reconcile_error(str(exc))
-            logger.warning("Transient error during child Job event", extra={"error": str(exc)})
-            return
-        if result is not None:
-            runtime.health.record_reconcile_success()
+    try:
+        with log_context(job_name=job_name, namespace=ns, trigger="job-event"):
+            try:
+                result = reconciler.handle_child_job_event(body)
+            except KubernetesAdapterError as exc:
+                runtime.health.record_reconcile_error(str(exc))
+                logger.warning("Transient error during child Job event", extra={"error": str(exc)})
+                return
+            if result is not None:
+                runtime.health.record_reconcile_success()
+    finally:
+        runtime.health.end_reconcile()
 
 
 __all__ = [
