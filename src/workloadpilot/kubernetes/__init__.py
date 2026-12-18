@@ -1,14 +1,18 @@
 """Kubernetes API client adapters, Job builder, observers, and status helpers."""
 
 from workloadpilot.kubernetes.client import (
+    RETRYABLE_STATUS_CODES,
+    VALID_PROPAGATION_POLICIES,
     WORKFLOW_PLURAL,
     KubernetesAdapterError,
     KubernetesClientPort,
     KubernetesConflictError,
     KubernetesNotFoundError,
     KubernetesPermissionError,
+    KubernetesTransientError,
     KubernetesValidationError,
     OfficialKubernetesAdapter,
+    is_retryable_k8s_error,
     load_kubernetes_api_client,
 )
 from workloadpilot.kubernetes.job_builder import (
@@ -31,9 +35,13 @@ from workloadpilot.kubernetes.observers import (
     PodTerminationObservation,
     observe_job,
     observe_pod_termination,
+    select_latest_pod_termination,
 )
 from workloadpilot.kubernetes.status import (
+    apply_job_observation_to_stage_status,
+    build_workflow_status,
     build_workflow_status_patch,
+    initialize_workflow_status,
     parse_batch_workflow,
     parse_workflow_status,
 )
@@ -45,6 +53,8 @@ __all__ = [
     "LABEL_PART_OF",
     "LABEL_STAGE",
     "LABEL_WORKFLOW",
+    "RETRYABLE_STATUS_CODES",
+    "VALID_PROPAGATION_POLICIES",
     "WORKFLOW_PLURAL",
     "JobBuildError",
     "JobBuilderConfig",
@@ -54,18 +64,24 @@ __all__ = [
     "KubernetesConflictError",
     "KubernetesNotFoundError",
     "KubernetesPermissionError",
+    "KubernetesTransientError",
     "KubernetesValidationError",
     "ObservedJobState",
     "OfficialKubernetesAdapter",
     "PodTerminationObservation",
+    "apply_job_observation_to_stage_status",
     "build_stage_job",
     "build_stage_job_by_name",
+    "build_workflow_status",
     "build_workflow_status_patch",
+    "initialize_workflow_status",
+    "is_retryable_k8s_error",
     "load_kubernetes_api_client",
     "observe_job",
     "observe_pod_termination",
     "parse_batch_workflow",
     "parse_workflow_status",
     "redact_job_for_logging",
+    "select_latest_pod_termination",
     "validate_job_spec",
 ]

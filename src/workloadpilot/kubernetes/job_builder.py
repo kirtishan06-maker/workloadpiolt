@@ -27,7 +27,7 @@ from workloadpilot.domain import (
     validate_k8s_label_value,
     validate_resource_bounds,
 )
-from workloadpilot.observability.logging import REDACTED_VALUE, is_sensitive_key
+from workloadpilot.observability.logging import REDACTED_VALUE, is_sensitive_key, sanitize_message
 
 LABEL_MANAGED_BY = "app.kubernetes.io/managed-by"
 LABEL_PART_OF = "app.kubernetes.io/part-of"
@@ -63,6 +63,16 @@ class JobBuilderConfig(BaseModel):
     active_deadline_seconds_cap: int | None = Field(default=None, ge=1, le=604800)
     require_owner_uid: bool = Field(default=False)
     reject_plaintext_secret_env: bool = Field(default=True)
+
+    @field_validator("seccomp_profile_type")
+    @classmethod
+    def _validate_seccomp_profile(cls, value: str) -> str:
+        if value not in {"RuntimeDefault", "Localhost"}:
+            raise JobBuildError(
+                f"seccomp_profile_type '{value}' must be 'RuntimeDefault' or 'Localhost'",
+                code="UNSAFE_SECURITY_CONTEXT",
+            )
+        return value
 
     @field_validator("service_account_name")
     @classmethod
@@ -212,7 +222,7 @@ def _build_env_vars(stage: WorkflowStage, config: JobBuilderConfig) -> list[clie
 
 
 def redact_job_for_logging(job: client.V1Job) -> dict[str, Any]:
-    """Return a sanitized summary of a V1Job with all sensitive env values redacted."""
+    """Return a sanitized summary of a V1Job with all sensitive env/annotation values redacted."""
     spec = job.spec
     pod_spec = spec.template.spec if spec and spec.template else None
     containers_summary: list[dict[str, Any]] = []
@@ -221,7 +231,11 @@ def redact_job_for_logging(job: client.V1Job) -> dict[str, Any]:
             sanitized_env = [
                 {
                     "name": env.name,
-                    "value": REDACTED_VALUE if is_sensitive_key(env.name) else env.value,
+                    "value": (
+                        REDACTED_VALUE
+                        if is_sensitive_key(env.name)
+                        else (sanitize_message(env.value) if env.value is not None else None)
+                    ),
                 }
                 for env in (container.env or [])
             ]
@@ -232,10 +246,16 @@ def redact_job_for_logging(job: client.V1Job) -> dict[str, Any]:
                     "env": sanitized_env,
                 }
             )
+    raw_annotations = dict(job.metadata.annotations or {}) if job.metadata else {}
+    sanitized_annotations = {
+        key: REDACTED_VALUE if is_sensitive_key(key) else sanitize_message(val)
+        for key, val in raw_annotations.items()
+    }
     return {
         "name": job.metadata.name if job.metadata else None,
         "namespace": job.metadata.namespace if job.metadata else None,
         "labels": dict(job.metadata.labels or {}) if job.metadata else {},
+        "annotations": sanitized_annotations,
         "backoff_limit": spec.backoff_limit if spec else None,
         "active_deadline_seconds": spec.active_deadline_seconds if spec else None,
         "containers": containers_summary,
@@ -244,6 +264,10 @@ def redact_job_for_logging(job: client.V1Job) -> dict[str, Any]:
 
 def validate_job_spec(job: client.V1Job) -> None:
     """Validate that a generated V1Job satisfies WorkloadPilot safety and structural invariants."""
+    if job.api_version is not None and job.api_version != "batch/v1":
+        raise JobBuildError("V1Job.api_version must be 'batch/v1'")
+    if job.kind is not None and job.kind != "Job":
+        raise JobBuildError("V1Job.kind must be 'Job'")
     if job.metadata is None or not job.metadata.name or not job.metadata.namespace:
         raise JobBuildError("V1Job metadata.name and metadata.namespace are required")
     validate_dns_label(job.metadata.namespace, field_name="job.metadata.namespace")
@@ -273,6 +297,15 @@ def validate_job_spec(job: client.V1Job) -> None:
         raise JobBuildError("Pod security_context.run_as_non_root must be True")
     if pod_sc.run_as_user is None or pod_sc.run_as_user == 0:
         raise JobBuildError("Pod security_context.run_as_user must be non-root (> 0)")
+    if pod_sc.run_as_group == 0 or pod_sc.fs_group == 0:
+        raise JobBuildError("Pod security_context.run_as_group and fs_group must be non-root (> 0)")
+    if pod_sc.seccomp_profile is None or pod_sc.seccomp_profile.type not in {
+        "RuntimeDefault",
+        "Localhost",
+    }:
+        raise JobBuildError(
+            "Pod security_context.seccomp_profile.type must be 'RuntimeDefault' or 'Localhost'"
+        )
 
     if not pod_spec.containers:
         raise JobBuildError("Pod template must define at least one container")
@@ -285,8 +318,14 @@ def validate_job_spec(job: client.V1Job) -> None:
             raise JobBuildError(
                 f"container '{container.name}' allow_privilege_escalation must be False"
             )
+        if sc.privileged is True:
+            raise JobBuildError(f"container '{container.name}' must not run privileged")
         if sc.run_as_non_root is not True:
             raise JobBuildError(f"container '{container.name}' run_as_non_root must be True")
+        if sc.run_as_user == 0 or sc.run_as_group == 0:
+            raise JobBuildError(
+                f"container '{container.name}' run_as_user and run_as_group must be non-root (> 0)"
+            )
         if sc.capabilities is None or "ALL" not in (sc.capabilities.drop or []):
             raise JobBuildError(f"container '{container.name}' must drop ALL capabilities")
         if (
