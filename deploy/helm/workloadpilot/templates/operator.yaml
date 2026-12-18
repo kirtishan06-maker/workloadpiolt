@@ -78,6 +78,7 @@ data:
   WORKLOADPILOT_OPERATOR_JOB_TTL_SECONDS_AFTER_FINISHED: {{ .Values.operator.jobTTLSecondsAfterFinished | quote }}
   WORKLOADPILOT_OPERATOR_LEADER_ELECTION_ENABLED: {{ .Values.operator.leaderElectionEnabled | quote }}
   WORKLOADPILOT_OPERATOR_PEERING_NAME: {{ .Values.operator.peeringName | quote }}
+  WORKLOADPILOT_OPERATOR_LIVENESS_PORT: {{ .Values.operator.livenessPort | quote }}
   WORKLOADPILOT_OBS_LOG_LEVEL: {{ .Values.operator.logLevel | quote }}
   WORKLOADPILOT_OBS_LOG_FORMAT: {{ .Values.operator.logFormat | quote }}
   WORKLOADPILOT_OBS_METRICS_ENABLED: {{ .Values.operator.metricsEnabled | quote }}
