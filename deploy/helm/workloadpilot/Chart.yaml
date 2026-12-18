@@ -1,0 +1,6 @@
+apiVersion: v2
+name: workloadpilot
+description: A Python-first, Kubernetes-native batch workflow orchestration platform.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

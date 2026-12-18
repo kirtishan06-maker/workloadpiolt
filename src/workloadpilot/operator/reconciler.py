@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 
 from workloadpilot.domain import (
+    API_GROUP,
     TERMINAL_WORKFLOW_PHASES,
     BatchWorkflow,
     Clock,
@@ -101,6 +102,15 @@ class ReconcileResult(BaseModel):
     status_patched: bool = False
     deferred: bool = False
     queued: bool = False
+
+
+ANNOTATION_APPROVED_STAGES = f"{API_GROUP}/approved-stages"
+ANNOTATION_REJECTED_STAGES = f"{API_GROUP}/rejected-stages"
+
+
+def _parse_csv_annotation(annotations: Mapping[str, str], key: str) -> set[str]:
+    raw = annotations.get(key, "")
+    return {item.strip() for item in raw.split(",") if item.strip()}
 
 
 def _extract_identity(raw_workflow: Mapping[str, Any]) -> tuple[str, str, int | None, str | None]:
@@ -848,15 +858,72 @@ class WorkflowReconciler:
             pending = {
                 name
                 for name, st in stage_statuses.items()
-                if st.phase in {StagePhase.PENDING, StagePhase.READY}
+                if st.phase in {StagePhase.PENDING, StagePhase.READY, StagePhase.WAITING_APPROVAL}
             }
+            approved_stages = _parse_csv_annotation(
+                workflow.metadata.annotations, ANNOTATION_APPROVED_STAGES
+            )
+            rejected_stages = _parse_csv_annotation(
+                workflow.metadata.annotations, ANNOTATION_REJECTED_STAGES
+            )
             ready_names = dag.ready_stages(completed=completed, pending=pending)
+            schedulable_names: list[str] = []
 
             for stage_name in ready_names:
+                stage = stage_map[stage_name]
                 cur = stage_statuses[stage_name]
-                if cur.phase == StagePhase.PENDING:
+                if stage.requires_approval and cur.attempts == 0:
+                    if stage_name in rejected_stages:
+                        transition_stage_phase(cur.phase, StagePhase.FAILED)
+                        stage_statuses[stage_name] = cur.model_copy(
+                            update={
+                                "phase": StagePhase.FAILED,
+                                "reason": "ApprovalRejected",
+                                "message": f"Human approval rejected for stage '{stage_name}'",
+                                "finished_at": now_utc,
+                            }
+                        )
+                        events.append(
+                            ReconcileEvent(
+                                type="Warning",
+                                reason="ApprovalRejected",
+                                message=f"Stage '{stage_name}' rejected at approval gate",
+                            )
+                        )
+                        continue
+                    if stage_name not in approved_stages:
+                        if cur.phase != StagePhase.WAITING_APPROVAL:
+                            transition_stage_phase(cur.phase, StagePhase.WAITING_APPROVAL)
+                            stage_statuses[stage_name] = cur.model_copy(
+                                update={
+                                    "phase": StagePhase.WAITING_APPROVAL,
+                                    "reason": "WaitingApproval",
+                                    "message": (
+                                        f"Stage '{stage_name}' requires explicit human approval"
+                                    ),
+                                }
+                            )
+                            events.append(
+                                ReconcileEvent(
+                                    type="Normal",
+                                    reason="WaitingApproval",
+                                    message=(
+                                        f"Stage '{stage_name}' paused awaiting human approval"
+                                    ),
+                                )
+                            )
+                        continue
+                if cur.phase in {StagePhase.PENDING, StagePhase.WAITING_APPROVAL}:
                     transition_stage_phase(cur.phase, StagePhase.READY)
-                    stage_statuses[stage_name] = cur.model_copy(update={"phase": StagePhase.READY})
+                    stage_statuses[stage_name] = cur.model_copy(
+                        update={
+                            "phase": StagePhase.READY,
+                            "reason": "ApprovalGranted"
+                            if cur.phase == StagePhase.WAITING_APPROVAL
+                            else cur.reason,
+                        }
+                    )
+                schedulable_names.append(stage_name)
 
             active_count = sum(
                 1 for st in stage_statuses.values() if st.phase == StagePhase.RUNNING
@@ -867,7 +934,7 @@ class WorkflowReconciler:
             )
             available_slots = max(0, max_parallel - active_count)
 
-            for stage_name in ready_names:
+            for stage_name in schedulable_names:
                 if available_slots <= 0:
                     break
                 stage = stage_map[stage_name]

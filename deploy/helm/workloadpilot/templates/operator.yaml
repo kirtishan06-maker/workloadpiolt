@@ -1,0 +1,219 @@
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/part-of: workloadpilot
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: workloadpilot-operator
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: workloadpilot-operator
+rules:
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["kopf.dev"]
+    resources: ["clusterkopfpeerings", "kopfpeerings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["zalando.org"]
+    resources: ["clusterkopfpeerings", "kopfpeerings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: workloadpilot-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: workloadpilot-operator
+subjects:
+  - kind: ServiceAccount
+    name: workloadpilot-operator
+    namespace: {{ .Values.namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workloadpilot-operator-config
+  namespace: {{ .Values.namespace }}
+data:
+  WORKLOADPILOT_ENVIRONMENT: "production"
+  WORKLOADPILOT_IN_CLUSTER: "true"
+  WORKLOADPILOT_OPERATOR_MAX_CONCURRENT_WORKFLOWS: {{ .Values.operator.maxConcurrentWorkflows | quote }}
+  WORKLOADPILOT_OPERATOR_MAX_CONCURRENT_STAGES_PER_WORKFLOW: {{ .Values.operator.maxConcurrentStagesPerWorkflow | quote }}
+  WORKLOADPILOT_OPERATOR_RECONCILE_INTERVAL_SECONDS: {{ .Values.operator.reconcileIntervalSeconds | quote }}
+  WORKLOADPILOT_OPERATOR_JOB_TTL_SECONDS_AFTER_FINISHED: {{ .Values.operator.jobTTLSecondsAfterFinished | quote }}
+  WORKLOADPILOT_OPERATOR_LEADER_ELECTION_ENABLED: {{ .Values.operator.leaderElectionEnabled | quote }}
+  WORKLOADPILOT_OPERATOR_PEERING_NAME: {{ .Values.operator.peeringName | quote }}
+  WORKLOADPILOT_OBS_LOG_LEVEL: {{ .Values.operator.logLevel | quote }}
+  WORKLOADPILOT_OBS_LOG_FORMAT: {{ .Values.operator.logFormat | quote }}
+  WORKLOADPILOT_OBS_METRICS_ENABLED: {{ .Values.operator.metricsEnabled | quote }}
+  WORKLOADPILOT_OBS_METRICS_PORT: {{ .Values.operator.metricsPort | quote }}
+  WORKLOADPILOT_OPERATOR_JOB_SERVICE_ACCOUNT_NAME: {{ .Values.operator.jobServiceAccountName | quote }}
+  WORKLOADPILOT_OPERATOR_JOB_READ_ONLY_ROOT_FILESYSTEM: {{ .Values.operator.jobReadOnlyRootFilesystem | quote }}
+  WORKLOADPILOT_API_CORS_ORIGINS: {{ .Values.api.corsOrigins | toJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workloadpilot-operator
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+spec:
+  replicas: {{ .Values.operator.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: workloadpilot-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: workloadpilot-operator
+        app.kubernetes.io/part-of: workloadpilot
+    spec:
+      serviceAccountName: workloadpilot-operator
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: "{{ .Values.operator.image.repository }}:{{ .Values.operator.image.tag }}"
+          imagePullPolicy: {{ .Values.operator.image.pullPolicy }}
+          command: ["python", "-m", "workloadpilot.operator.app"]
+          envFrom:
+            - configMapRef:
+                name: workloadpilot-operator-config
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- if .Values.operator.watchNamespace }}
+            - name: WORKLOADPILOT_OPERATOR_NAMESPACE
+              value: {{ .Values.operator.watchNamespace | quote }}
+            {{- end }}
+          ports:
+            - name: probes
+              containerPort: {{ .Values.operator.livenessPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.operator.metricsPort }}
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.operator.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: workloadpilot-operator
+  namespace: {{ .Values.namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: workloadpilot-operator
+  ports:
+    - name: probes
+      port: {{ .Values.operator.livenessPort }}
+      targetPort: probes
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.operator.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: workloadpilot-operator
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: workloadpilot-operator
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.operator.livenessPort }}
+        - protocol: TCP
+          port: {{ .Values.operator.metricsPort }}
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 6443

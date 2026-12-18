@@ -140,6 +140,7 @@ class WorkflowStage(_StrictDomainModel):
     retry_policy: RetryPolicy | None = None
     timeout_seconds: int | None = Field(default=None, ge=1, le=604800)
     working_dir: str | None = None
+    requires_approval: bool = False
 
     @field_validator("name")
     @classmethod

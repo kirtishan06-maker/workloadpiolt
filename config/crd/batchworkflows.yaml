@@ -218,6 +218,9 @@ spec:
                       workingDir:
                         type: string
                         minLength: 1
+                      requiresApproval:
+                        type: boolean
+                        default: false
             status:
               type: object
               description: Observed runtime state of the BatchWorkflow and each stage.
