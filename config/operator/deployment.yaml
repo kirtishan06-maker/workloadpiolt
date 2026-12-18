@@ -1,0 +1,106 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: workloadpilot-system
+  labels:
+    app.kubernetes.io/part-of: workloadpilot
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workloadpilot-operator-config
+  namespace: workloadpilot-system
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+data:
+  WORKLOADPILOT_ENVIRONMENT: "production"
+  WORKLOADPILOT_IN_CLUSTER: "true"
+  WORKLOADPILOT_OPERATOR_MAX_CONCURRENT_WORKFLOWS: "10"
+  WORKLOADPILOT_OPERATOR_MAX_CONCURRENT_STAGES_PER_WORKFLOW: "4"
+  WORKLOADPILOT_OPERATOR_RECONCILE_INTERVAL_SECONDS: "30"
+  WORKLOADPILOT_OPERATOR_JOB_TTL_SECONDS_AFTER_FINISHED: "3600"
+  WORKLOADPILOT_OPERATOR_LEADER_ELECTION_ENABLED: "false"
+  WORKLOADPILOT_OPERATOR_LIVENESS_PORT: "8080"
+  WORKLOADPILOT_OPERATOR_JOB_READ_ONLY_ROOT_FILESYSTEM: "true"
+  WORKLOADPILOT_OBS_LOG_LEVEL: "INFO"
+  WORKLOADPILOT_OBS_LOG_FORMAT: "json"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workloadpilot-operator
+  namespace: workloadpilot-system
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: workloadpilot-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: workloadpilot-operator
+        app.kubernetes.io/part-of: workloadpilot
+    spec:
+      serviceAccountName: workloadpilot-operator
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: ghcr.io/kirtishan06-maker/workloadpilot-operator:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "workloadpilot.operator.app"]
+          envFrom:
+            - configMapRef:
+                name: workloadpilot-operator-config
+          ports:
+            - name: probes
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}

@@ -1,0 +1,32 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: workloadpilot-operator
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+rules:
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows/status"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: ["workflows.workloadpilot.dev"]
+    resources: ["batchworkflows/finalizers"]
+    verbs: ["update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["kopf.dev"]
+    resources: ["clusterkopfpeerings", "kopfpeerings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["zalando.org"]
+    resources: ["clusterkopfpeerings", "kopfpeerings"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
