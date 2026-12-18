@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: workloadpilot-operator
+  namespace: workloadpilot-system
+  labels:
+    app.kubernetes.io/name: workloadpilot-operator
+    app.kubernetes.io/part-of: workloadpilot
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: workloadpilot-operator
+  ports:
+    - name: probes
+      port: 8080
+      targetPort: probes
+      protocol: TCP
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+      protocol: TCP

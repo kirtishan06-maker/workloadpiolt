@@ -28,6 +28,8 @@ data:
   WORKLOADPILOT_OPERATOR_JOB_READ_ONLY_ROOT_FILESYSTEM: "true"
   WORKLOADPILOT_OBS_LOG_LEVEL: "INFO"
   WORKLOADPILOT_OBS_LOG_FORMAT: "json"
+  WORKLOADPILOT_OBS_METRICS_ENABLED: "true"
+  WORKLOADPILOT_OBS_METRICS_PORT: "9090"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -68,6 +70,9 @@ spec:
           ports:
             - name: probes
               containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
               protocol: TCP
           livenessProbe:
             httpGet:

@@ -45,6 +45,16 @@ from workloadpilot.kubernetes.observers import (
     observe_pod_termination,
     select_latest_pod_termination,
 )
+from workloadpilot.kubernetes.security import (
+    SecurityAuditResult,
+    SecurityPolicyError,
+    SecurityViolation,
+    WorkloadSecurityPolicy,
+    assert_job_secure,
+    audit_job_security,
+    audit_rbac_rules,
+    audit_workflow_security,
+)
 from workloadpilot.kubernetes.status import (
     apply_job_observation_to_stage_status,
     build_workflow_status,
@@ -85,7 +95,15 @@ __all__ = [
     "OfficialKubernetesAdapter",
     "PodTerminationObservation",
     "RetryConfig",
+    "SecurityAuditResult",
+    "SecurityPolicyError",
+    "SecurityViolation",
+    "WorkloadSecurityPolicy",
     "apply_job_observation_to_stage_status",
+    "assert_job_secure",
+    "audit_job_security",
+    "audit_rbac_rules",
+    "audit_workflow_security",
     "build_stage_job",
     "build_stage_job_by_name",
     "build_workflow_status",

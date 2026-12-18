@@ -30,6 +30,18 @@ _SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
 )
 
 _BEARER_PATTERN = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+/=]+", re.IGNORECASE)
+_BASIC_AUTH_PATTERN = re.compile(r"(Basic\s+)[A-Za-z0-9+/=]{6,}", re.IGNORECASE)
+_INLINE_SECRET_KV_PATTERN = re.compile(
+    r"((?:password|passwd|secret|token|api[_-]?key|access[_-]?token|client[_-]?secret)"
+    r"\s*[=:]\s*)([\"']?)([^\"'\s&,;]+)\2",
+    re.IGNORECASE,
+)
+_URL_USERINFO_PATTERN = re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://[^:/\s]+:)([^@\s]+)(@)")
+_AWS_ACCESS_KEY_PATTERN = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
+_PEM_PRIVATE_KEY_PATTERN = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.DOTALL,
+)
 
 _LOG_CONTEXT_VAR: ContextVar[dict[str, Any] | None] = ContextVar(
     "workloadpilot_log_context",
@@ -89,8 +101,14 @@ def redact_value(value: Any) -> Any:
 
 
 def sanitize_message(message: str) -> str:
-    """Redact inline bearer tokens from free-form log messages."""
-    return _BEARER_PATTERN.sub(rf"\1{REDACTED_VALUE}", message)
+    """Redact inline credentials, auth headers, private keys, and tokens from messages."""
+    redacted = _PEM_PRIVATE_KEY_PATTERN.sub(REDACTED_VALUE, message)
+    redacted = _BEARER_PATTERN.sub(rf"\1{REDACTED_VALUE}", redacted)
+    redacted = _BASIC_AUTH_PATTERN.sub(rf"\1{REDACTED_VALUE}", redacted)
+    redacted = _URL_USERINFO_PATTERN.sub(rf"\1{REDACTED_VALUE}\3", redacted)
+    redacted = _INLINE_SECRET_KV_PATTERN.sub(rf"\1\2{REDACTED_VALUE}\2", redacted)
+    redacted = _AWS_ACCESS_KEY_PATTERN.sub(REDACTED_VALUE, redacted)
+    return redacted
 
 
 def get_log_context() -> dict[str, Any]:
