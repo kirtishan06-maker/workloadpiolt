@@ -1,6 +1,17 @@
 """Domain models, enumerations, and deterministic validation for WorkloadPilot."""
 
+from workloadpilot.domain.admission import (
+    AdmissionDecision,
+    ClusterResourceBudget,
+    estimate_workflow_resources,
+    evaluate_resource_admission,
+)
 from workloadpilot.domain.dag import WorkflowDAG, get_ready_stages
+from workloadpilot.domain.decisions import (
+    SchedulingDecision,
+    SchedulingReasonCode,
+    explain_workflow_scheduling,
+)
 from workloadpilot.domain.enums import FailurePolicy, PullPolicy, StagePhase, WorkflowPhase
 from workloadpilot.domain.models import (
     API_GROUP,
@@ -133,8 +144,10 @@ __all__ = [
     "TERMINAL_STAGE_PHASES",
     "TERMINAL_WORKFLOW_PHASES",
     "WORKFLOW_KIND",
+    "AdmissionDecision",
     "BatchWorkflow",
     "Clock",
+    "ClusterResourceBudget",
     "DeadlineStatus",
     "DomainValidationError",
     "EffectiveStagePolicies",
@@ -154,6 +167,8 @@ __all__ = [
     "RetryDecision",
     "RetryEvaluation",
     "RetryPolicy",
+    "SchedulingDecision",
+    "SchedulingReasonCode",
     "StagePhase",
     "StageStatus",
     "StageTerminationRequest",
@@ -183,10 +198,13 @@ __all__ = [
     "compute_workflow_deadline",
     "derive_workflow_phase",
     "ensure_utc_datetime",
+    "estimate_workflow_resources",
     "evaluate_deadlines",
+    "evaluate_resource_admission",
     "evaluate_retrying_stage",
     "evaluate_stage_failure",
     "evaluate_workflow_deadline",
+    "explain_workflow_scheduling",
     "format_job_name",
     "get_ready_stages",
     "is_retry_backoff_elapsed",

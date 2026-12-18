@@ -2,52 +2,153 @@
 
 A Python-first, Kubernetes-native batch workflow orchestration platform.
 
-> **Define once. Execute reliably. Understand every scheduling and recovery decision.**
+**Define once. Execute reliably. Understand every scheduling and recovery decision.**
+
+WorkloadPilot lets users define multi-stage batch workflows as Kubernetes custom resources. A Python-based operator validates workflows, evaluates dependencies, schedules Kubernetes Jobs, tracks execution, and manages retries and recovery.
 
 ## Current Milestone Status
 
-- **M0 — Repository Audit:** Implemented (`main` @ `2c7648c`)
-- **M1 — Python Foundation:** Implemented (`main` @ `19e188f`)
-- **M2 — CRD & Schema:** Implemented (`main` @ `27021c5`)
-- **M3 — Domain Validation:** Implemented (`main` @ `51307fc`)
-- **M4 — DAG Engine:** Implemented (`main` @ `ac85c10`)
-- **M5 — State Machine & Retry:** Implemented (`main` @ `b09f501`)
-- **M6 — Kubernetes Adapter & Job Builder:** Implemented on `milestone/m06-kubernetes-adapter`
-- **Next:** M7 — Kopf Operator
+### Completed and merged
 
-See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md), [docs/M02-CRD-SCHEMA.md](docs/M02-CRD-SCHEMA.md), [docs/M03-DOMAIN-VALIDATION.md](docs/M03-DOMAIN-VALIDATION.md), [docs/M04-DAG-ENGINE.md](docs/M04-DAG-ENGINE.md), [docs/M05-STATE-MACHINE-RETRY.md](docs/M05-STATE-MACHINE-RETRY.md), and [docs/M06-KUBERNETES-ADAPTER.md](docs/M06-KUBERNETES-ADAPTER.md) for details.
+| Milestone | Description | Main commit |
+|---|---|---|
+| M00 | Repository Audit | `2c7648c` |
+| M01 | Python Foundation | `5955759` |
+| M02 | CRD & Schema | `27021c5` |
+| M03 | Domain Validation | `51307fc` |
+| M04 | DAG Engine | `ac85c10` |
+| M05 | State Machine & Retry | `b09f501` |
+| M06 | Kubernetes Adapter & Job Builder | `040f32d` |
+| M07 | Kopf Operator | `320269a` |
+| M08 | Reliability & Recovery | `3415edf` |
+| M09 | Security & Observability | `dc5944c` |
 
-## Package & Repository Layout
+### Implemented locally; pending final review and commit
+
+| Milestone | Description |
+|---|---|
+| M10 | FastAPI Backend |
+| M11 | React Dashboard |
+| M12 | Release Engineering |
+| M13 | Explainable Scheduling, Resource Admission & Approval |
+
+**Verification status:** Backend checks have passed locally: 311 tests passed, Ruff checks and formatting passed, and mypy reported no issues across 78 source files. Frontend type checking, tests and production build also passed. Helm rendering and live Kubernetes deployment have not yet been verified.
+
+See [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for detailed progress.
+
+## Core Capabilities
+
+- Declarative workflows using a Kubernetes `BatchWorkflow` custom resource.
+- DAG-based dependency management and execution ordering.
+- Workflow and stage state machines.
+- Retry policies with bounded backoff and failure handling.
+- Kubernetes Job construction and execution observation.
+- Kopf-based Kubernetes operator.
+- Recovery and reconciliation of workflow execution.
+- Security-conscious workload configuration and structured observability.
+- FastAPI endpoints for workflow management and inspection.
+- React dashboard for workflow monitoring and visualization.
+- Explainable scheduling decisions and resource-aware admission.
+- Human approval and rejection workflows.
+
+## Architecture
 
 ```text
-config/crd/batchworkflows.yaml   # Kubernetes BatchWorkflow v1alpha1 CRD
-examples/                        # Reference BatchWorkflow YAML manifests
+                 User / Dashboard
+                        |
+                        v
+                  FastAPI Backend
+                        |
+                        v
+              BatchWorkflow CRD
+                        |
+                        v
+                Python Kopf Operator
+                        |
+          +-------------+-------------+
+          |             |             |
+          v             v             v
+       Validate       Build DAG     Admission
+          |             |             |
+          +-------------+-------------+
+                        |
+                        v
+                Scheduling Engine
+                        |
+                        v
+                Kubernetes Jobs
+                        |
+                        v
+              Execution Observation
+                        |
+                        v
+              Status / Recovery /
+              Timeline / Explanation
+```
+
+The domain layer is designed to remain independent of Kubernetes and API infrastructure. Kubernetes integration is handled through an adapter.
+
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Language | Python |
+| Domain models | Pydantic |
+| Workflow orchestration | Kubernetes CRDs, Kopf |
+| Kubernetes integration | Kubernetes Python client |
+| Backend | FastAPI |
+| Frontend | React, TypeScript, Vite |
+| Dashboard | React Flow, Recharts, TanStack Query |
+| Testing | pytest, Vitest |
+| Quality | Ruff, mypy |
+| Packaging | Docker |
+| Deployment | Helm, Kustomize |
+| CI/CD | GitHub Actions |
+
+## Repository Layout
+
+```text
+config/
+  crd/                  # BatchWorkflow CRD
+  operator/             # Operator deployment and service
+  rbac/                 # Kubernetes RBAC and service accounts
+
+deploy/
+  helm/
+    workloadpilot/      # Helm chart
+  kustomize/
+    base/               # Kustomize deployment configuration
+
+examples/               # Example workflow manifests
+
 src/workloadpilot/
-├── __init__.py
-├── config.py                    # Pydantic v2 typed application settings
-├── py.typed                     # PEP 561 typed package marker
-├── domain/
-│   ├── dag.py                   # Pure-Python O(V+E) WorkflowDAG, Kahn sort, cycles, readiness
-│   ├── enums.py                 # WorkflowPhase, StagePhase, FailurePolicy, PullPolicy
-│   ├── models.py                # BatchWorkflow Pydantic v2 domain models
-│   ├── policies.py              # Explicit policy inheritance & bounded defaults
-│   ├── retry_policy.py          # Retry eligibility, bounded backoff, jitter, & UTC deadlines
-│   ├── state_machine.py         # Workflow/stage transition tables & failure policies
-│   ├── validation.py            # Hardened YAML, K8s naming, & Decimal resource normalization
-│   └── validator.py             # Multi-issue structured workflow validator
-├── operator/
-│   └── settings.py              # Kopf operator settings
-├── kubernetes/
-│   ├── client.py                # KubernetesClientPort, OfficialKubernetesAdapter, error mapping
-│   ├── job_builder.py           # Deterministic security-hardened V1Job builder & validator
-│   ├── observers.py             # V1Job and V1Pod termination observers
-│   └── status.py                # CR status subresource & Job observation converters
-├── api/                         # FastAPI backend (M10)
-└── observability/
-    └── logging.py               # Structured JSON/console logging with secret redaction
+  api/                  # FastAPI backend
+  domain/               # DAG, models, validation, policies,
+                        # state machine, retry, admission, decisions
+  kubernetes/           # Kubernetes adapter, Job builder,
+                        # observers and status conversion
+  operator/             # Kopf operator and settings
+  observability/        # Logging and metrics
+  config.py             # Application settings
+
+tests/
+  unit/                 # Unit and API tests
+
+web/
+  src/                  # React and TypeScript dashboard
+
+docs/                   # Architecture, security, API and milestone docs
+
+.github/
+  workflows/            # CI/CD pipelines
+
+Dockerfile.api
+Dockerfile.operator
 ```
 
 ## Local Development Setup
+
+Requires a compatible Python version (3.12–3.14).
 
 ```powershell
 python -m venv .venv
@@ -55,14 +156,14 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-To reproduce exact pinned dependency versions from the lockfile:
+To install the pinned dependencies:
 
 ```powershell
 pip install -r requirements.lock
 pip install -e . --no-deps
 ```
 
-## Verification Commands
+## Backend Verification
 
 ```powershell
 pytest --cov=workloadpilot --cov-report=term-missing
@@ -71,17 +172,75 @@ ruff format --check .
 mypy src tests
 ```
 
-## Validating a BatchWorkflow Manifest & Inspecting Its DAG Locally
+## Frontend Verification
 
 ```powershell
-python -c "from pathlib import Path; from workloadpilot.domain import BatchWorkflow, WorkflowDAG, validate_workflow_yaml; raw = Path('examples/parallel-workflow.yaml').read_text(); res = validate_workflow_yaml(raw); dag = WorkflowDAG.from_workflow(BatchWorkflow.from_yaml(raw)); print('valid:', res.valid, 'levels:', dag.execution_levels)"
+cd web
+npm install
+npm run typecheck
+npm test
+npm run build
 ```
 
-## Configuration Environment Variables
+## Validate a Workflow Locally
 
-Settings use `pydantic-settings` with the following prefixes:
+```powershell
+python -c "from pathlib import Path; from workloadpilot.domain import BatchWorkflow, WorkflowDAG, validate_workflow_yaml; raw = Path('examples/parallel-workflow.yaml').read_text(); result = validate_workflow_yaml(raw); dag = WorkflowDAG.from_workflow(BatchWorkflow.from_yaml(raw)); print('valid:', result.valid, 'levels:', dag.execution_levels())"
+```
 
-- `WORKLOADPILOT_`: `ENVIRONMENT`, `IN_CLUSTER`, `KUBECONFIG_PATH` (nested overrides supported via `__`, e.g. `WORKLOADPILOT_OPERATOR__RECONCILE_INTERVAL_SECONDS`)
-- `WORKLOADPILOT_OPERATOR_`: `NAMESPACE`, `MAX_CONCURRENT_WORKFLOWS`, `MAX_CONCURRENT_STAGES_PER_WORKFLOW`, `RECONCILE_INTERVAL_SECONDS`, `JOB_TTL_SECONDS_AFTER_FINISHED`, `LEADER_ELECTION_ENABLED`
-- `WORKLOADPILOT_API_`: `HOST`, `PORT`, `CORS_ORIGINS`, `PAGE_SIZE_DEFAULT`, `PAGE_SIZE_MAX`
-- `WORKLOADPILOT_OBS_`: `LOG_LEVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`), `LOG_FORMAT` (`json`, `console`), `METRICS_ENABLED`, `METRICS_PORT`
+## Configuration
+
+WorkloadPilot uses Pydantic Settings.
+
+| Prefix | Purpose |
+|---|---|
+| `WORKLOADPILOT_` | General application configuration |
+| `WORKLOADPILOT_OPERATOR_` | Operator settings |
+| `WORKLOADPILOT_API_` | API settings |
+| `WORKLOADPILOT_OBS_` | Logging and metrics |
+
+Examples:
+
+```powershell
+$env:WORKLOADPILOT_ENVIRONMENT = "production"
+$env:WORKLOADPILOT_IN_CLUSTER = "true"
+$env:WORKLOADPILOT_OPERATOR_LEADER_ELECTION_ENABLED = "false"
+$env:WORKLOADPILOT_API_CORS_ORIGINS = '["http://localhost:5173"]'
+```
+
+Nested settings can also be overridden using `__`, for example:
+
+```text
+WORKLOADPILOT_OPERATOR__RECONCILE_INTERVAL_SECONDS
+```
+
+## Documentation
+
+- [Implementation Status](docs/IMPLEMENTATION_STATUS.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [API Reference](docs/API.md)
+- [Security](docs/SECURITY.md)
+- [Demo Script](docs/DEMO_SCRIPT.md)
+- [M02: CRD & Schema](docs/M02-CRD-SCHEMA.md)
+- [M03: Domain Validation](docs/M03-DOMAIN-VALIDATION.md)
+- [M04: DAG Engine](docs/M04-DAG-ENGINE.md)
+- [M05: State Machine & Retry](docs/M05-STATE-MACHINE-RETRY.md)
+- [M06: Kubernetes Adapter](docs/M06-KUBERNETES-ADAPTER.md)
+- [M08: Reliability & Recovery](docs/M08-RELIABILITY-RECOVERY.md)
+- [M09: Security & Observability](docs/M09-SECURITY-OBSERVABILITY.md)
+- [M10: FastAPI Backend](docs/M10-FASTAPI-BACKEND.md)
+
+## Engineering Principles
+
+- Deterministic workflow scheduling.
+- Explicit state transitions and failure policies.
+- Separation of domain logic from infrastructure.
+- Least-privilege Kubernetes permissions.
+- Secure workload defaults.
+- Observable execution and explainable decisions.
+- Reliable reconciliation and recovery.
+- Automated testing and quality checks.
+
+## Project Status
+
+WorkloadPilot is being developed incrementally through milestone-based implementation and verification. Local implementation, automated tests, and successful builds do not by themselves establish production readiness. Full Kubernetes deployment, Helm rendering, and operational validation remain necessary before production use.

@@ -40,3 +40,6 @@ web/.vite/
 Thumbs.db
 .vscode/
 .idea/
+
+# TypeScript build cache
+*.tsbuildinfo

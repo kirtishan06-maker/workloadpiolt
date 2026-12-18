@@ -1,0 +1,52 @@
+
+namespace: workloadpilot-system
+
+operator:
+  replicaCount: 1
+  image:
+    repository: ghcr.io/kirtishan06-maker/workloadpilot-operator
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+
+  # Empty means cluster-wide watching, preserving current behavior.
+  watchNamespace: ""
+
+  maxConcurrentWorkflows: 10
+  maxConcurrentStagesPerWorkflow: 4
+  reconcileIntervalSeconds: 30
+  jobTTLSecondsAfterFinished: 3600
+  leaderElectionEnabled: true
+  peeringName: workloadpilot-operator
+  livenessPort: 8080
+  metricsEnabled: true
+  metricsPort: 9090
+  logLevel: INFO
+  logFormat: json
+  jobServiceAccountName: workloadpilot-job-runner
+  jobReadOnlyRootFilesystem: true
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+api:
+  enabled: true
+  replicaCount: 1
+  image:
+    repository: ghcr.io/kirtishan06-maker/workloadpilot-api
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  port: 8000
+  corsOrigins:
+    - "http://localhost:5173"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
