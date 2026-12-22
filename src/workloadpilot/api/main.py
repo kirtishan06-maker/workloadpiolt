@@ -424,4 +424,8 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+if __name__ == "__main__":
+    main()
+
+
 __all__ = ["create_app", "main"]
